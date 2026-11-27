@@ -21,6 +21,7 @@ class VirtualEnvStore(private val context: Context) {
     val configFile: File get() = File(configDir, "instance_profile.json")
     val cameraProtectImageFile: File get() = File(configDir, "camera_protect.jpg")
     val fakeWlanMacFile: File get() = File(configDir, "fake_wlan0_addr")
+    val lastCrashFile: File get() = File(configDir, "last_crash.txt")
     private val statsFile: File get() = File(configDir, "runtime_stats.properties")
 
     @Volatile
@@ -167,6 +168,23 @@ class VirtualEnvStore(private val context: Context) {
         }
     }
 
+    fun saveLastCrash(report: String) {
+        runCatching {
+            configDir.mkdirs()
+            lastCrashFile.writeText(report.take(16_384), Charsets.UTF_8)
+        }
+    }
+
+    fun readLastCrash(): String {
+        return runCatching {
+            if (lastCrashFile.isFile) lastCrashFile.readText(Charsets.UTF_8) else ""
+        }.getOrDefault("")
+    }
+
+    fun clearLastCrash() {
+        runCatching { if (lastCrashFile.isFile) lastCrashFile.delete() }
+    }
+
     fun writeFakeWlanMac(mac: String) {
         if (mac.isBlank()) return
         runCatching {
@@ -209,6 +227,7 @@ class VirtualEnvStore(private val context: Context) {
         val dataDst = targetDataDir(targetPkg).absolutePath
         val extDst = targetExternalDir(targetPkg).absolutePath
         val extStorage = Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
+        val userId = android.os.Process.myUid() / 100000
         val list = mutableListOf(
             "/data/data/$targetPkg" to dataDst,
             "/data/user/0/$targetPkg" to dataDst,
@@ -216,6 +235,10 @@ class VirtualEnvStore(private val context: Context) {
             "/sdcard/Android/data/$targetPkg" to extDst,
             "$extStorage/Android/data/$targetPkg" to extDst
         )
+        if (userId > 0) {
+            list.add("/data/user/$userId/$targetPkg" to dataDst)
+            list.add("/data/user_de/$userId/$targetPkg" to dataDst)
+        }
         val cfg = loadConfig()
         val mac = cfg.device.macAddress.ifBlank { cfg.wifi.macAddress.ifBlank { cfg.wifi.bssid } }
         if ((cfg.device.enabled || cfg.wifi.enabled) && mac.isNotBlank()) {

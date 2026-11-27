@@ -128,10 +128,16 @@ public final class AndroidVersionCompat {
 
     public static void fixAttributionSource(Object attrSource, String shellHostPackage) {
         if (attrSource == null || shellHostPackage == null) return;
-        Object state = ReflectUtils.getFieldValue(attrSource, "mAttributionSourceState");
-        if (state != null) {
-            ReflectUtils.setFieldValue(state, "packageName", shellHostPackage);
-            ReflectUtils.setFieldValue(state, "uid", android.os.Process.myUid());
+        Object cur = attrSource;
+        int depth = 0;
+        while (cur != null && depth < 6) {
+            Object state = ReflectUtils.getFieldValue(cur, "mAttributionSourceState");
+            if (state != null) {
+                ReflectUtils.setFieldValue(state, "packageName", shellHostPackage);
+                ReflectUtils.setFieldValue(state, "uid", android.os.Process.myUid());
+            }
+            cur = ReflectUtils.invoke(cur, "getNext", new Class<?>[0]);
+            depth++;
         }
     }
 }

@@ -22,6 +22,7 @@ import com.multispace.engine.proxy.LocationManagerProxy
 import com.multispace.engine.proxy.NotificationAndWindowProxy
 import com.multispace.engine.proxy.PackageManagerProxy
 import com.multispace.engine.proxy.StepCounterProxy
+import com.multispace.engine.proxy.SystemServicesSanitizerProxy
 import com.multispace.engine.proxy.TelephonyAndIdProxy
 import com.multispace.engine.proxy.WifiAndDeviceProxy
 import com.multispace.protocol.ApkMode
@@ -98,7 +99,8 @@ class VirtualCore private constructor(
     }
 
     fun installAllHooks() {
-        // 1. Exempt Android 9+ Hidden API restrictions first
+        // 1. Install chaining crash diagnostic recorder & exempt Android 9~17 Hidden API restrictions
+        installCrashRecorder()
         AndroidVersionCompat.bypassHiddenApi()
 
         // 2. Initialize Native ByteHook IO & SystemProperty engine
@@ -109,7 +111,7 @@ class VirtualCore private constructor(
         val cfg = envStore.loadConfig()
         WifiAndDeviceProxy.applyDeviceProfile(cfg)
 
-        // 4. Install Java POSIX IO proxy + 5 Framework Binder/Handler/Instrumentation hooks
+        // 4. Install Java POSIX IO proxy + Framework Binder/Handler/Instrumentation hooks
         LibcoreOsHook.install()
         ActivityManagerProxy.install()
         ActivityTaskManagerProxy.install()
@@ -120,10 +122,36 @@ class VirtualCore private constructor(
         TelephonyAndIdProxy.install()
         StepCounterProxy.install(hostContext)
         NotificationAndWindowProxy.install()
+        SystemServicesSanitizerProxy.install()
         HCallbackHook.install()
         InstrumentationHook.install()
 
         Log.i(TAG, "All container hooks installed for target=$targetPackageName (shell=$shellPackageName)")
+    }
+
+    private fun installCrashRecorder() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val proc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    android.app.Application.getProcessName()
+                } else {
+                    shellPackageName
+                }
+                val sw = java.io.StringWriter()
+                throwable.printStackTrace(java.io.PrintWriter(sw))
+                val report = buildString {
+                    appendLine("Time: ${System.currentTimeMillis()}")
+                    appendLine("Device: ${Build.BRAND} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                    appendLine("Target: $targetPackageName | Shell: $shellPackageName | Proc: $proc")
+                    appendLine("Thread: ${thread.name}")
+                    appendLine(sw.toString())
+                }
+                envStore.saveLastCrash(report)
+                Log.e(TAG, "Recorded sandbox crash in $proc for $targetPackageName", throwable)
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
     }
 
     fun onApplicationCreate() {
@@ -210,9 +238,10 @@ class VirtualCore private constructor(
         if (targetPackageName.isBlank()) return
         val rules = envStore.buildRedirectRules(targetPackageName)
         NativeEngine.clearRules()
-        // Prevent recursive redirection on the shell's own sandbox paths
+        // Prevent recursive redirection on the shell's own sandbox paths (incl. non-zero userId profiles)
         NativeEngine.addWhitelist("/data/data/$shellPackageName")
         NativeEngine.addWhitelist("/data/user/0/$shellPackageName")
+        NativeEngine.addWhitelist(envStore.rootDir.absolutePath)
         for ((src, dst) in rules) {
             NativeEngine.addRedirectRule(src, dst)
         }

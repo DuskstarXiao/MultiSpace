@@ -122,35 +122,44 @@ class VirtualPackageParser(
             }
         }
 
-        val flags = PackageManager.GET_ACTIVITIES or
-            PackageManager.GET_SERVICES or
-            PackageManager.GET_RECEIVERS or
-            PackageManager.GET_PROVIDERS or
-            PackageManager.GET_META_DATA or
-            PackageManager.GET_PERMISSIONS
-
-        // Fast-path: in REFERENCE mode read cached PackageInfo directly from PMS (~2ms vs ~20s ZIP parse)
+        // Split PackageInfo queries per component category to avoid Android's 1MB Binder
+        // TransactionTooLargeException ("Package manager has died") on large commercial apps.
         val pkgInfo = if (apkMode == ApkMode.REFERENCE && installedInfo != null) {
-            runCatching { pm.getPackageInfo(targetPkg, flags) }.getOrNull()
-                ?: pm.getPackageArchiveInfo(baseApkFile.absolutePath, flags)
+            fetchSplitPackageInfo(pm, targetPkg)
+                ?: pm.getPackageArchiveInfo(
+                    baseApkFile.absolutePath,
+                    PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or
+                        PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS or
+                        PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS
+                )
         } else {
-            pm.getPackageArchiveInfo(baseApkFile.absolutePath, flags)
-                ?: installedInfo?.let { pm.getPackageInfo(targetPkg, flags) }
+            val allFlags = PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or
+                PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS or
+                PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS
+            pm.getPackageArchiveInfo(baseApkFile.absolutePath, allFlags)
+                ?: installedInfo?.let { fetchSplitPackageInfo(pm, targetPkg) }
         } ?: error("Unable to parse PackageInfo for $targetPkg")
 
-        // Preserve original installed package signing metadata so standard SDKs inspecting PackageInfo do not NPE
+        // Preserve BOTH signingInfo (API 28+) AND legacy PackageInfo.signatures[]!
+        // Many commercial SDKs & native JNI packers read PackageInfo.signatures[0] directly;
+        // requesting only GET_SIGNING_CERTIFICATES leaves signatures == null and causes fatal JNI aborts!
         runCatching {
-            val sigFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES
-            } else {
-                PackageManager.GET_SIGNATURES
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val sigInfoPkg = runCatching {
+                    pm.getPackageInfo(targetPkg, PackageManager.GET_SIGNING_CERTIFICATES)
+                }.getOrNull()
+                if (sigInfoPkg?.signingInfo != null) {
+                    pkgInfo.signingInfo = sigInfoPkg.signingInfo
+                }
             }
-            val sigPkg = pm.getPackageInfo(targetPkg, sigFlag)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && sigPkg.signingInfo != null) {
-                pkgInfo.signingInfo = sigPkg.signingInfo
-            }
-            if (sigPkg.signatures != null) {
-                pkgInfo.signatures = sigPkg.signatures
+            val legacySigPkg = runCatching {
+                pm.getPackageInfo(targetPkg, PackageManager.GET_SIGNATURES)
+            }.getOrNull()
+            if (legacySigPkg?.signatures != null && legacySigPkg.signatures.isNotEmpty()) {
+                pkgInfo.signatures = legacySigPkg.signatures
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pkgInfo.signingInfo != null) {
+                pkgInfo.signatures = pkgInfo.signingInfo.apkContentsSigners
+                    ?: pkgInfo.signingInfo.signingCertificateHistory
             }
         }
 
@@ -290,6 +299,32 @@ class VirtualPackageParser(
     fun queryServiceIntents(intent: Intent): List<ResolveInfo> {
         val single = resolveServiceIntent(intent) ?: return emptyList()
         return listOf(single)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fetchSplitPackageInfo(pm: PackageManager, targetPkg: String): PackageInfo? {
+        val base = runCatching { pm.getPackageInfo(targetPkg, PackageManager.GET_META_DATA) }.getOrNull()
+            ?: return null
+        runCatching {
+            val appInfoMeta = pm.getApplicationInfo(targetPkg, PackageManager.GET_META_DATA)
+            base.applicationInfo = appInfoMeta
+        }
+        runCatching { base.activities = pm.getPackageInfo(targetPkg, PackageManager.GET_ACTIVITIES).activities }
+        runCatching { base.services = pm.getPackageInfo(targetPkg, PackageManager.GET_SERVICES).services }
+        runCatching { base.receivers = pm.getPackageInfo(targetPkg, PackageManager.GET_RECEIVERS).receivers }
+        runCatching {
+            base.providers = pm.getPackageInfo(
+                targetPkg,
+                PackageManager.GET_PROVIDERS or PackageManager.GET_META_DATA
+            ).providers
+        }
+        runCatching {
+            val permPkg = pm.getPackageInfo(targetPkg, PackageManager.GET_PERMISSIONS)
+            base.requestedPermissions = permPkg.requestedPermissions
+            base.requestedPermissionsFlags = permPkg.requestedPermissionsFlags
+            base.permissions = permPkg.permissions
+        }
+        return base
     }
 
     private fun resolveMainLauncherClass(

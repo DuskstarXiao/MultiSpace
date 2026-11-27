@@ -85,48 +85,35 @@ public final class TargetAppLoader {
                 }
             }
 
-            // 2. Build PathClassLoader covering base.apk + split_*.apk + nativeLib search paths
-            //    and immediately hook GOT/PLT inside this exact ClassLoader's linker namespace.
+            // 2. Build a GENUINE PathClassLoader (never an anonymous subclass!) covering base.apk +
+            //    split_*.apk + nativeLib search paths so ART ClassLoaderContext, OAT/VDEX, and native
+            //    packers inspecting BaseDexClassLoader/DexPathList work without "Unsupported class loader".
             String dexPath = String.join(File.pathSeparator, allApkPaths);
             final String libSearchPath = prepared.getNativeLibDir();
-            final String pkgFilter = targetPkg;
             PathClassLoader targetCl = new PathClassLoader(
                     dexPath,
                     libSearchPath,
                     shellCtx.getClassLoader().getParent()
-            ) {
-                private final java.util.Set<String> hookedLibs =
-                        java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
-
-                @Override
-                public String findLibrary(String name) {
-                    String path = super.findLibrary(name);
-                    if (path != null && hookedLibs.add(path)) {
-                        Object err = loadIntoThisNamespace(path, this);
-                        if (err == null) {
-                            // Match both virtual/<targetPkg>/lib and system /data/app/.../<targetPkg>/lib
-                            String filter = path.contains("!/") ? path.substring(0, path.indexOf("!/")) : pkgFilter;
-                            int count = com.multispace.engine.NativeEngine.hookMappedLibraries(filter);
-                            Log.i(TAG, "Hooked target native library in namespace: " + name + " (slots=" + count + ")");
-                        }
-                    }
-                    return path;
-                }
-            };
+            );
             sTargetClassLoader = targetCl;
             Thread.currentThread().setContextClassLoader(targetCl);
 
-            // 3. Build AssetManager & Resources for base + split APKs
-            sTargetResources = createTargetResources(shellCtx, allApkPaths);
+            // 3. Build authentic OS-managed Resources (preserving Splits, SharedLibraries & OEM RRO overlays)
+            ApplicationInfo targetAi = prepared.getPackageInfo().applicationInfo;
+            sTargetResources = createTargetResources(shellCtx, targetPkg, targetAi, allApkPaths);
 
             // 4. Construct & register LoadedApk in ActivityThread.mPackages
-            ApplicationInfo targetAi = prepared.getPackageInfo().applicationInfo;
             Object loadedApk = createAndRegisterLoadedApk(shellCtx, targetAi, targetCl, sTargetResources);
             sTargetLoadedApk = loadedApk;
 
             // 5. Authentic AOSP startup sequence:
             //    attach(baseCtx) -> installLocalProviders -> load Xposed modules -> Application.onCreate()
             sTargetApplication = createTargetApplication(shellCtx, loadedApk, targetAi, targetCl, prepared);
+
+            // 6. Post-bind backup ELF GOT sweep for any native libs loaded during Application.onCreate()
+            try {
+                com.multispace.engine.NativeEngine.hookMappedLibraries(targetPkg);
+            } catch (Throwable ignored) {}
 
             sBound = true;
             Log.i(TAG, "Bound target app: " + targetPkg
@@ -139,30 +126,34 @@ public final class TargetAppLoader {
         }
     }
 
-    private static Object loadIntoThisNamespace(String path, ClassLoader loader) {
+    private static Resources createTargetResources(
+            Context shellCtx,
+            String targetPkg,
+            ApplicationInfo targetAi,
+            List<String> apkPaths
+    ) {
+        // 1. Prefer OS-managed Resources via PackageManager for installed REFERENCE targets:
+        //    automatically includes all Split APKs, SharedLibraries (WebView/Trichrome), and OEM RRO overlays!
         try {
-            Runtime rt = Runtime.getRuntime();
-            java.lang.reflect.Method m3 = ReflectUtils.findMethod(
-                    Runtime.class, "nativeLoad", String.class, ClassLoader.class, Class.class);
-            if (m3 != null) {
-                return m3.invoke(rt, path, loader, null);
-            }
-            java.lang.reflect.Method m2 = ReflectUtils.findMethod(
-                    Runtime.class, "nativeLoad", String.class, ClassLoader.class);
-            if (m2 != null) {
-                return m2.invoke(rt, path, loader);
+            Resources osRes = shellCtx.getPackageManager().getResourcesForApplication(targetPkg);
+            if (osRes != null) {
+                return osRes;
             }
         } catch (Throwable t) {
-            Log.w(TAG, "loadIntoThisNamespace failed: " + t.getMessage());
+            Log.w(TAG, "getResourcesForApplication fallback for " + targetPkg + ": " + t.getMessage());
         }
-        return "unavailable";
-    }
-
-    private static Resources createTargetResources(Context shellCtx, List<String> apkPaths) {
+        // 2. Fallback for COPY mode or uninstalled targets: build AssetManager + shared libraries
         try {
             AssetManager am = AssetManager.class.getDeclaredConstructor().newInstance();
             for (String path : apkPaths) {
                 ReflectUtils.invoke(am, "addAssetPath", new Class<?>[]{String.class}, path);
+            }
+            if (targetAi != null && targetAi.sharedLibraryFiles != null) {
+                for (String lib : targetAi.sharedLibraryFiles) {
+                    if (lib != null && !lib.isEmpty()) {
+                        ReflectUtils.invoke(am, "addAssetPathAsSharedLibrary", new Class<?>[]{String.class}, lib);
+                    }
+                }
             }
             Resources hostRes = shellCtx.getResources();
             return new Resources(am, hostRes.getDisplayMetrics(), hostRes.getConfiguration());
@@ -195,7 +186,10 @@ public final class TargetAppLoader {
                     defaultCompat
             );
             if (loadedApk != null) {
+                ReflectUtils.setFieldValue(loadedApk, "mPackageName", ai.packageName);
                 ReflectUtils.setFieldValue(loadedApk, "mClassLoader", targetCl);
+                ReflectUtils.setFieldValue(loadedApk, "mDefaultClassLoader", targetCl);
+                ReflectUtils.setFieldValue(loadedApk, "mBaseClassLoader", targetCl);
                 ReflectUtils.setFieldValue(loadedApk, "mResources", targetRes);
                 ReflectUtils.setFieldValue(loadedApk, "mApplicationInfo", ai);
                 // Re-instantiate AppComponentFactory via targetCl on Android 9+ if declared
@@ -231,19 +225,19 @@ public final class TargetAppLoader {
                 }
 
                 // Inside sandbox child processes (:p0..:p9), bind mBoundApplication.info & appInfo
-                // cleanly, while staying conservative on HarmonyOS/EMUI where HwLoadedApk hooks it.
-                VirtualCore vc = VirtualCore.get();
-                boolean harmonyMode = AndroidVersionCompat.isHarmonyOrEmui()
-                        || (vc != null && "HARMONY_COMPAT".equalsIgnoreCase(vc.getEnvStore().loadConfig().getKernelMode()));
+                // so packers & SDKs inspecting ActivityThread.mBoundApplication see the target LoadedApk.
                 String curProc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                         ? Application.getProcessName()
                         : "";
-                if (!harmonyMode && curProc != null && curProc.contains(":p")) {
-                    Object boundApp = ReflectUtils.getFieldValue(at, "mBoundApplication");
-                    if (boundApp != null) {
-                        ReflectUtils.setFieldValue(boundApp, "info", loadedApk);
-                        ReflectUtils.setFieldValue(boundApp, "appInfo", ai);
-                    }
+                if (curProc != null && curProc.contains(":p")) {
+                    try {
+                        Object boundApp = ReflectUtils.getFieldValue(at, "mBoundApplication");
+                        if (boundApp != null) {
+                            ReflectUtils.setFieldValue(boundApp, "info", loadedApk);
+                            ReflectUtils.setFieldValue(boundApp, "appInfo", ai);
+                            ReflectUtils.setFieldValue(boundApp, "processName", ai.processName != null ? ai.processName : ai.packageName);
+                        }
+                    } catch (Throwable ignored) {}
                 }
             }
             return loadedApk;
@@ -268,10 +262,22 @@ public final class TargetAppLoader {
             Application app = (Application) appClass.getDeclaredConstructor().newInstance();
 
             ReflectUtils.invoke(app, "attach", new Class<?>[]{Context.class}, baseCtx);
+            ReflectUtils.setFieldValue(baseCtx, "mOuterContext", app);
+            AndroidVersionCompat.fixContextPackageForBinder(baseCtx, shellCtx.getPackageName());
             sTargetApplication = app;
             if (loadedApk != null) {
                 ReflectUtils.setFieldValue(loadedApk, "mApplication", app);
             }
+            // Point ActivityThread.mInitialApplication to the target Application inside :p0..:p9
+            // BEFORE Application.onCreate() so SDKs & DEX packers calling ActivityThread.currentApplication()
+            // receive the authentic target Application instance instead of ShellApplication!
+            try {
+                Class<?> atClass = ReflectUtils.findClass("android.app.ActivityThread");
+                Object at = ReflectUtils.invokeStatic(atClass, "currentActivityThread", new Class<?>[0]);
+                if (at != null) {
+                    ReflectUtils.setFieldValue(at, "mInitialApplication", app);
+                }
+            } catch (Throwable ignored) {}
             // Install target ContentProviders BEFORE Application.onCreate() just like AOSP ActivityThread
             installLocalProviders(shellCtx, prepared.getPackageInfo(), cl);
             // Load enabled Xposed modules before Application.onCreate()
@@ -343,6 +349,7 @@ public final class TargetAppLoader {
                         loadedApk
                 );
                 if (ctx != null) {
+                    ReflectUtils.setFieldValue(ctx, "mBasePackageName", ai.packageName);
                     AndroidVersionCompat.fixContextPackageForBinder(ctx, shellCtx.getPackageName());
                     return ctx;
                 }
@@ -356,8 +363,8 @@ public final class TargetAppLoader {
         Context appCtx = sTargetApplication != null ? sTargetApplication : shellCtx;
         for (ProviderInfo pi : pkgInfo.providers) {
             if (pi == null || pi.name == null || pi.authority == null) continue;
-            // Skip AndroidX Startup / ProfileInstaller providers that expect system registration
-            if (pi.name.startsWith("androidx.startup.") || pi.name.startsWith("androidx.profileinstaller.")) {
+            // Only skip ProfileInstaller (attempts to write ART profile into system /data/misc/profiles)
+            if (pi.name.startsWith("androidx.profileinstaller.")) {
                 continue;
             }
             try {

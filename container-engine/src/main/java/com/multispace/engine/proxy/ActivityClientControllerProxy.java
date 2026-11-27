@@ -41,6 +41,7 @@ public final class ActivityClientControllerProxy {
                     (p, method, args) -> {
                         VirtualCore core = VirtualCore.get();
                         String mName = method.getName();
+                        SystemServicesSanitizerProxy.sanitizeArgs(args, core);
                         Object res;
                         try {
                             res = method.invoke(finalRaw, args);

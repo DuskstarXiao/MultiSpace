@@ -42,7 +42,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = false
-            pickFirsts += setOf("**/libbytehook.so", "**/libc++_shared.so")
+            pickFirsts += setOf("**/libbytehook.so", "**/libshadowhook.so", "**/libc++_shared.so")
         }
     }
 

@@ -41,13 +41,7 @@ public final class ActivityTaskManagerProxy {
                     (p, method, args) -> {
                         VirtualCore core = VirtualCore.get();
                         if (core != null && core.isTargetConfigured() && args != null) {
-                            String shellPkg = core.getShellPackageName();
-                            String targetPkg = core.getTargetPackageName();
-                            for (int i = 0; i < args.length; i++) {
-                                if (targetPkg.equals(args[i])) {
-                                    args[i] = shellPkg;
-                                }
-                            }
+                            SystemServicesSanitizerProxy.sanitizeArgs(args, core);
                             String mName = method.getName();
                             if (mName.startsWith("startActivity")) {
                                 if (ActivityManagerProxy.Handler.shouldNeutralizeAdStart(args, core)) {

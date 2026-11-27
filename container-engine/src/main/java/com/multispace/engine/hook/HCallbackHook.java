@@ -103,19 +103,80 @@ public final class HCallbackHook implements Handler.Callback {
 
             if (targetIntent != null && targetPkg != null) {
                 TargetAppLoader.ensureTargetBound(targetPkg);
+                ActivityInfo freshInfo = resolveFreshActivityInfo(stubIntent, targetInfo, targetIntent);
 
                 // 1. Android 9~11 (API 28~30): LaunchActivityItem creates ActivityClientRecord in execute()
                 ReflectUtils.setFieldValue(item, "mIntent", targetIntent);
-                if (targetInfo != null) {
-                    ReflectUtils.setFieldValue(item, "mInfo", targetInfo);
+                if (freshInfo != null) {
+                    ReflectUtils.setFieldValue(item, "mInfo", freshInfo);
                 }
 
                 // 2. Android 12~17 (API 31+): LaunchActivityItem.preExecute() ALREADY created and stored
                 //    ActivityClientRecord in ActivityThread.mLaunchingActivities before EXECUTE_TRANSACTION!
-                patchLaunchingActivityRecord(clientTransaction, item, targetIntent, targetInfo);
+                patchLaunchingActivityRecord(clientTransaction, item, targetIntent, freshInfo);
 
                 Log.i(TAG, "Restored target LaunchActivityItem -> " + targetIntent.getComponent());
             }
+        }
+        // 3. Version-agnostic Android 15/16/17 safety net: even if ClientTransaction layout changes
+        //    on an OEM ROM, scan mLaunchingActivities directly for any unpatched stub records!
+        sweepUnpatchedLaunchingActivities();
+    }
+
+    private ActivityInfo resolveFreshActivityInfo(Intent stubIntent, ActivityInfo fallbackInfo, Intent targetIntent) {
+        try {
+            com.multispace.engine.VirtualCore core = com.multispace.engine.VirtualCore.get();
+            if (core != null) {
+                String cls = stubIntent.getStringExtra(VirtualProcessManager.EXTRA_TARGET_ACTIVITY_CLASS);
+                if (cls == null && targetIntent.getComponent() != null) {
+                    cls = targetIntent.getComponent().getClassName();
+                }
+                ActivityInfo local = core.getPackageParser().findActivityInfo(cls);
+                if (local != null) return local;
+            }
+        } catch (Throwable ignored) {}
+        return fallbackInfo;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void sweepUnpatchedLaunchingActivities() {
+        try {
+            Class<?> atClass = ReflectUtils.findClass("android.app.ActivityThread");
+            Object at = ReflectUtils.invokeStatic(atClass, "currentActivityThread", new Class<?>[0]);
+            if (at == null) return;
+            java.util.Map<Object, Object> map =
+                    (java.util.Map<Object, Object>) ReflectUtils.getFieldValue(at, "mLaunchingActivities");
+            if (map == null || map.isEmpty()) return;
+            for (Object record : map.values()) {
+                if (record == null) continue;
+                Object intentObj = ReflectUtils.getFieldValue(record, "intent");
+                if (!(intentObj instanceof Intent)) continue;
+                Intent stubIntent = (Intent) intentObj;
+                if (!stubIntent.hasExtra(VirtualProcessManager.EXTRA_TARGET_INTENT)) continue;
+                stubIntent.setExtrasClassLoader(HCallbackHook.class.getClassLoader());
+                Intent targetIntent = stubIntent.getParcelableExtra(VirtualProcessManager.EXTRA_TARGET_INTENT);
+                ActivityInfo fallbackInfo = stubIntent.getParcelableExtra(VirtualProcessManager.EXTRA_TARGET_ACTIVITY_INFO);
+                String targetPkg = stubIntent.getStringExtra(VirtualProcessManager.EXTRA_TARGET_PKG);
+                if (targetIntent != null && targetPkg != null) {
+                    TargetAppLoader.ensureTargetBound(targetPkg);
+                    ActivityInfo freshInfo = resolveFreshActivityInfo(stubIntent, fallbackInfo, targetIntent);
+                    applyRecordPatch(record, targetIntent, freshInfo);
+                    Log.i(TAG, "Swept & patched launching ActivityClientRecord -> " + targetIntent.getComponent());
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "sweepUnpatchedLaunchingActivities warning", t);
+        }
+    }
+
+    private void applyRecordPatch(Object record, Intent targetIntent, ActivityInfo targetInfo) {
+        ReflectUtils.setFieldValue(record, "intent", targetIntent);
+        if (targetInfo != null) {
+            ReflectUtils.setFieldValue(record, "activityInfo", targetInfo);
+        }
+        Object loadedApk = TargetAppLoader.getTargetLoadedApk();
+        if (loadedApk != null) {
+            ReflectUtils.setFieldValue(record, "packageInfo", loadedApk);
         }
     }
 
@@ -145,14 +206,7 @@ public final class HCallbackHook implements Handler.Callback {
                 if (map != null) record = map.get(token);
             }
             if (record != null) {
-                ReflectUtils.setFieldValue(record, "intent", targetIntent);
-                if (targetInfo != null) {
-                    ReflectUtils.setFieldValue(record, "activityInfo", targetInfo);
-                }
-                Object loadedApk = TargetAppLoader.getTargetLoadedApk();
-                if (loadedApk != null) {
-                    ReflectUtils.setFieldValue(record, "packageInfo", loadedApk);
-                }
+                applyRecordPatch(record, targetIntent, targetInfo);
                 Log.i(TAG, "Patched Android 12+ mLaunchingActivities record -> " + targetIntent.getComponent());
             }
         } catch (Throwable t) {

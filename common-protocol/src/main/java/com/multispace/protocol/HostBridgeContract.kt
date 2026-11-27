@@ -24,6 +24,7 @@ object HostBridgeContract {
     const val CMD_IMPORT_BACKUP = "ms.cmd.import_backup"
     const val CMD_GET_XPOSED_LOGS = "ms.cmd.get_xposed_logs"
     const val CMD_SET_CAMERA_IMAGE = "ms.cmd.set_camera_image"
+    const val CMD_GET_LAST_CRASH = "ms.cmd.get_last_crash"
 
     // IPC Bundle keys
     const val KEY_OK = "ok"
@@ -37,6 +38,7 @@ object HostBridgeContract {
     const val KEY_INSTANCE_ID = "instance_id"
     const val KEY_SHELL_VERSION = "shell_version"
     const val KEY_XPOSED_LOGS = "xposed_logs"
+    const val KEY_LAST_CRASH = "last_crash"
     const val KEY_ADS_BLOCKED = "ads_blocked"
     const val KEY_CAMERA_INTERCEPTS = "camera_intercepts"
     const val KEY_VIRTUAL_STEPS = "virtual_steps"

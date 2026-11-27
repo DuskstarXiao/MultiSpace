@@ -52,7 +52,8 @@ public final class InstrumentationHook extends Instrumentation {
                 try {
                     return (Activity) targetCl.loadClass(className).getDeclaredConstructor().newInstance();
                 } catch (Throwable t) {
-                    Log.w(TAG, "Target ClassLoader failed for " + className + ", delegating", t);
+                    Log.w(TAG, "Target ClassLoader failed for " + className + ", delegating with targetCl", t);
+                    return base.newActivity(targetCl, className, intent);
                 }
             }
         }
@@ -69,6 +70,12 @@ public final class InstrumentationHook extends Instrumentation {
         }
         base.callActivityOnCreate(activity, icicle);
         if (isTarget) {
+            try {
+                VirtualCore core = VirtualCore.get();
+                if (core != null && core.isTargetConfigured()) {
+                    com.multispace.engine.NativeEngine.hookMappedLibraries(core.getTargetPackageName());
+                }
+            } catch (Throwable ignored) {}
             de.robv.android.xposed.XposedBridge.dispatchLifecycleAfter(activity, "onCreate", icicle);
             com.multispace.engine.proxy.AdBlockEngine.maybeDismissAdActivity(activity);
         }
@@ -177,6 +184,10 @@ public final class InstrumentationHook extends Instrumentation {
                     activity.getBaseContext(),
                     core.getShellPackageName()
             );
+            com.multispace.engine.compat.AndroidVersionCompat.fixContextPackageForBinder(
+                    activity,
+                    core.getShellPackageName()
+            );
             com.multispace.engine.proxy.StepCounterProxy.attachSensorManager(activity);
         }
         Application targetApp = TargetAppLoader.getTargetApplication();
@@ -184,7 +195,7 @@ public final class InstrumentationHook extends Instrumentation {
             ReflectUtils.setFieldValue(activity, "mApplication", targetApp);
         }
         Resources targetRes = TargetAppLoader.getTargetResources();
-        if (targetRes != null) {
+        if (targetRes != null && activity.getResources() != targetRes) {
             ReflectUtils.setFieldValue(activity, "mResources", targetRes);
             ReflectUtils.setFieldValue(activity.getBaseContext(), "mResources", targetRes);
             // Reset lazily cached mTheme so AppCompat/Material themes resolve from target APK resources

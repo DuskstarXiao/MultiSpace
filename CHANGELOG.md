@@ -2,6 +2,28 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.1-alpha] - 2026-11-27
+
+### Fixed — Android 12–16 Real-Device Clone Launch Stability & 16KB Compliance
+- **100% Native 16KB Page-Size Compliance (`shell-arm64.apk`)**:
+  - Upgraded `org.lsposed.hiddenapibypass:hiddenapibypass` from `4.3` to `6.1` (fixing Android 15/16 ART `ArtMethod` layout bypass failures).
+  - Upgraded `com.bytedance:bytehook` from `1.0.9` to `1.1.1` (replacing 4KB-aligned `libbytehook.so` with `0x4000` 16KB-aligned `libbytehook.so` + `libshadowhook.so`).
+  - Switched `container-engine` native STL from `c++_shared` to `c++_static`, eliminating 4KB-aligned `libc++_shared.so` from clone shells and shrinking clone APK size (~1 MB saved). Verified every `.so` inside `shell-arm64.apk` is `0x4000` aligned via `llvm-readelf -l`.
+- **Legacy `PackageInfo.signatures` Population & Split `getPackageInfo` Calls (`VirtualPackageParser`)**:
+  - Always populates both `PackageInfo.signingInfo` AND legacy `PackageInfo.signatures[]` on Android 9+ (fixing fatal `NullPointerException` / JNI `GetObjectArrayElement(null)` aborts in native SDKs and integrity checks).
+  - Splits large `PackageManager.getPackageInfo()` queries into per-category Binder calls (`fetchSplitPackageInfo`) to eliminate 1MB `TransactionTooLargeException` crashes on large apps.
+- **Universal System Service Identity & `AttributionSource` Sanitizer (`SystemServicesSanitizerProxy`, `ActivityTaskManagerProxy`, `ActivityManagerProxy`, `ActivityClientControllerProxy`)**:
+  - Sanitizes `targetPkg -> shellPkg`, recursive `AttributionSource` chains (`getNext()`), `WorkSource`, and `/Android/data|obb|media/<targetPkg>` `IStorageManager.mkdirs()` paths across 24+ system Binder services (`appops`, `alarm`, `jobscheduler`, `connectivity`, `audio`, `media_session`, `clipboard`, `input_method`, `autofill`, `mount`, `power`, `user`, `account`, `shortcut`, `credential`, `permissionmgr`, `uri_grants`, `graphicsstats`, `device_policy`, `usagestats`, `display`, `search`, `vibrator_manager`, `bluetooth_manager`, `media_router`).
+  - Sanitizes empty/target calling package in `IActivityManager.getIntentSender*` (fixing AndroidX `WorkManager` `ForceStopRunnable` `SecurityException`).
+  - Handles `VersionedPackage` in `PackageManagerProxy.getPackageInfoVersioned` and empty/shell package `ComponentName` in `PackageManagerProxy.getProviderInfo` (fixing `androidx.startup.InitializationProvider` `NameNotFoundException`).
+- **Authentic ClassLoader, Resources & ActivityThread Binding (`TargetAppLoader`, `HCallbackHook`, `InstrumentationHook`, `VirtualProcessManager`)**:
+  - Replaced anonymous `PathClassLoader` subclass and removed re-entrant `Runtime.nativeLoad()` (preventing duplicate `JNI_OnLoad` crashes and ART `Unsupported class loader` issues).
+  - Uses OS-managed `PackageManager.getResourcesForApplication(targetPkg)` in `REFERENCE` mode to preserve Split APKs, `TrichromeLibrary`/shared libraries, and OEM RRO overlays.
+  - Binds `mBoundApplication.info`/`appInfo`/`processName`, `mInitialApplication`, `mOuterContext`, and `mBasePackageName` inside `:p0..:p9`, supports non-zero multi-user profile paths in `VirtualEnvStore`/`VirtualCore`, slims parceled `ActivityInfo` metadata, and adds an Android 15/16/17 `mLaunchingActivities` sweep safety net.
+
+### Added
+- **Built-in Clone Crash Diagnostic Recorder (`VirtualCore`, `ShellLauncherActivity`, `ShellBridgeProvider`)**: Captures uncaught exceptions inside clone processes to `ms_config/last_crash.txt`, exposes `CMD_GET_LAST_CRASH`, and displays a scrollable crash stack trace with one-tap copy when a clone crashes immediately on launch.
+
 ## [0.7.0-alpha] - 2026-11-27
 
 ### Added

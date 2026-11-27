@@ -57,9 +57,46 @@ class ShellLauncherActivity : Activity() {
         root.addView(progressBar)
         root.addView(statusView)
         root.addView(retryButton)
-        setContentView(root)
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            addView(root)
+        }
+        setContentView(scroll)
 
-        bootTarget()
+        val core = VirtualCore.get() ?: VirtualCore.initInAttachBaseContext(applicationContext)
+        val recentCrash = core.envStore.readLastCrash()
+        val crashTs = recentCrash.lineSequence().firstOrNull { it.startsWith("Time:") }
+            ?.removePrefix("Time:")?.trim()?.toLongOrNull() ?: 0L
+        val crashedJustNow = recentCrash.isNotBlank() && (System.currentTimeMillis() - crashTs) < 45_000L
+
+        if (crashedJustNow) {
+            progressBar.visibility = Button.GONE
+            retryButton.visibility = Button.VISIBLE
+            statusView.gravity = Gravity.START
+            statusView.textSize = 11f
+            statusView.setTextIsSelectable(true)
+            statusView.text = "检测到该分身上次运行发生崩溃（可截图或长按复制以下堆栈）：\n\n${recentCrash.take(3500)}"
+            val copyBtn = Button(this).apply {
+                text = "复制崩溃堆栈"
+                setOnClickListener {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("MultiSpaceCrash", recentCrash))
+                    android.widget.Toast.makeText(this@ShellLauncherActivity, "已复制崩溃堆栈到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            root.addView(copyBtn)
+            retryButton.text = "清除记录并重试启动"
+            retryButton.setOnClickListener {
+                core.envStore.clearLastCrash()
+                copyBtn.visibility = Button.GONE
+                statusView.gravity = Gravity.CENTER
+                statusView.textSize = 14f
+                bootTarget()
+            }
+        } else {
+            bootTarget()
+        }
     }
 
     private fun bootTarget() {

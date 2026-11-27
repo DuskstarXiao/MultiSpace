@@ -124,6 +124,17 @@ public final class ActivityManagerProxy {
                     rewriteBroadcastIntentPackage(args, targetPkg, shellPkg);
                     break;
 
+                case "getIntentSender":
+                case "getIntentSenderWithFeature":
+                case "getIntentSenderWithSourceToken":
+                    if (args != null && args.length > 1) {
+                        Object pkgArg = args[1];
+                        if (pkgArg == null || (pkgArg instanceof String && (((String) pkgArg).isEmpty() || targetPkg.equals(pkgArg)))) {
+                            args[1] = shellPkg;
+                        }
+                    }
+                    break;
+
                 case "getContentProvider": {
                     String auth = findAuthorityArg(args);
                     if (auth != null) {

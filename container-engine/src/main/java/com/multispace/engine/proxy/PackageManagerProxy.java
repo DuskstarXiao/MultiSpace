@@ -73,7 +73,14 @@ public final class PackageManagerProxy {
             switch (name) {
                 case "getPackageInfo":
                 case "getPackageInfoVersioned": {
-                    if (args[0] instanceof String && targetPkg.equals(args[0])) {
+                    String queriedPkg = null;
+                    if (args[0] instanceof String) {
+                        queriedPkg = (String) args[0];
+                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                            && args[0] instanceof android.content.pm.VersionedPackage) {
+                        queriedPkg = ((android.content.pm.VersionedPackage) args[0]).getPackageName();
+                    }
+                    if (targetPkg.equals(queriedPkg)) {
                         return prepared.getPackageInfo();
                     }
                     break;
@@ -117,7 +124,8 @@ public final class PackageManagerProxy {
                 case "getProviderInfo": {
                     if (args[0] instanceof ComponentName) {
                         ComponentName cn = (ComponentName) args[0];
-                        if (targetPkg.equals(cn.getPackageName())) {
+                        String cnPkg = cn.getPackageName();
+                        if (targetPkg.equals(cnPkg) || shellPkg.equals(cnPkg) || cnPkg == null || cnPkg.isEmpty()) {
                             ProviderInfo pi = parser.findProviderInfo(cn.getClassName());
                             if (pi != null) return pi;
                         }

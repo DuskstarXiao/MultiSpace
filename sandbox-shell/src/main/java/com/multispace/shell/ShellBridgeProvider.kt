@@ -121,6 +121,11 @@ class ShellBridgeProvider : ContentProvider() {
                     )
                 }
 
+                HostBridgeContract.CMD_GET_LAST_CRASH -> Bundle().apply {
+                    putBoolean(HostBridgeContract.KEY_OK, true)
+                    putString(HostBridgeContract.KEY_LAST_CRASH, core.envStore.readLastCrash())
+                }
+
                 else -> errorBundle("Unknown method: $method")
             }
         } finally {

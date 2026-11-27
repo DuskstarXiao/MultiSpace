@@ -18,6 +18,7 @@ class VirtualProcessManager(private val context: Context) {
         const val MAX_STUB_SLOTS = 10
         const val EXTRA_TARGET_INTENT = "ms.stub.target_intent"
         const val EXTRA_TARGET_PKG = "ms.stub.target_pkg"
+        const val EXTRA_TARGET_ACTIVITY_CLASS = "ms.stub.target_act_class"
         const val EXTRA_TARGET_ACTIVITY_INFO = "ms.stub.target_act_info"
         const val EXTRA_STUB_SLOT = "ms.stub.slot"
 
@@ -52,12 +53,22 @@ class VirtualProcessManager(private val context: Context) {
         val isTranslucent = isDialogOrTranslucentTheme(targetActivityInfo.theme)
         val stubClassName = (if (isTranslucent) STUB_DIALOG_PREFIX else STUB_ACTIVITY_PREFIX) + slot
 
+        // Strip oversized ApplicationInfo.metaData from the parceled copy to avoid
+        // TransactionTooLargeException when starting Activities in large commercial apps.
+        val slimInfo = ActivityInfo(targetActivityInfo).apply {
+            applicationInfo = android.content.pm.ApplicationInfo(targetActivityInfo.applicationInfo).apply {
+                metaData = null
+            }
+            metaData = null
+        }
+
         return Intent().apply {
             component = ComponentName(context.packageName, stubClassName)
             flags = targetIntent.flags
             putExtra(EXTRA_TARGET_INTENT, targetIntent)
             putExtra(EXTRA_TARGET_PKG, targetActivityInfo.packageName)
-            putExtra(EXTRA_TARGET_ACTIVITY_INFO, targetActivityInfo)
+            putExtra(EXTRA_TARGET_ACTIVITY_CLASS, targetActivityInfo.name)
+            putExtra(EXTRA_TARGET_ACTIVITY_INFO, slimInfo)
             putExtra(EXTRA_STUB_SLOT, slot)
         }
     }
