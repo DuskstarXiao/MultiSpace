@@ -68,6 +68,35 @@ public final class SystemServicesSanitizerProxy {
             {"crossprofileapps", "android.content.pm.ICrossProfileApps$Stub"},
             {"virtualdevice", "android.companion.virtual.IVirtualDeviceManager$Stub"},
             {"isub", "com.android.internal.telephony.ISub$Stub"},
+            {Context.APPWIDGET_SERVICE, "com.android.internal.appwidget.IAppWidgetService$Stub"},
+            {Context.LAUNCHER_APPS_SERVICE, "android.content.pm.ILauncherApps$Stub"},
+            {Context.WALLPAPER_SERVICE, "android.app.IWallpaperManager$Stub"},
+            {"companiondevice", "android.companion.ICompanionDeviceManager$Stub"},
+            {"nfc", "android.nfc.INfcAdapter$Stub"},
+            {Context.USB_SERVICE, "android.hardware.usb.IUsbManager$Stub"},
+            {Context.MEDIA_PROJECTION_SERVICE, "android.media.projection.IMediaProjectionManager$Stub"},
+            {Context.WIFI_P2P_SERVICE, "android.net.wifi.p2p.IWifiP2pManager$Stub"},
+            {"wifirtt", "android.net.wifi.rtt.IWifiRttManager$Stub"},
+            {"wifiaware", "android.net.wifi.aware.IWifiAwareManager$Stub"},
+            {"isms", "com.android.internal.telephony.ISms$Stub"},
+            {"imms", "com.android.internal.telephony.IMms$Stub"},
+            {"carrier_config", "com.android.internal.telephony.ICarrierConfigLoader$Stub"},
+            {"app_search", "android.app.appsearch.aidl.IAppSearchManager$Stub"},
+            {"slice", "android.app.slice.ISliceManager$Stub"},
+            {"people", "android.app.people.IPeopleManager$Stub"},
+            {"permission_checker", "android.permission.IPermissionChecker$Stub"},
+            {"domain_verification", "android.content.pm.verify.domain.IDomainVerificationManager$Stub"},
+            {Context.RESTRICTIONS_SERVICE, "android.content.IRestrictionsManager$Stub"},
+            {Context.PRINT_SERVICE, "android.print.IPrintManager$Stub"},
+            {"backup", "android.app.backup.IBackupManager$Stub"},
+            {"tethering", "android.net.ITetheringConnector$Stub"},
+            {"servicediscovery", "android.net.nsd.INsdManager$Stub"},
+            {"vcn_management", "android.net.vcn.IVcnManagementService$Stub"},
+            {"color_display", "android.hardware.display.IColorDisplayManager$Stub"},
+            {"app_hibernation", "android.apphibernation.IAppHibernationService$Stub"},
+            {"blob_store", "android.app.blob.IBlobStoreManager$Stub"},
+            {"file_integrity", "android.security.IFileIntegrityService$Stub"},
+            {"font", "com.android.internal.graphics.fonts.IFontManager$Stub"},
             {"security", "miui.security.ISecurityManager$Stub"}
     };
 
@@ -142,6 +171,10 @@ public final class SystemServicesSanitizerProxy {
     }
 
     public static void sanitizeArgs(Object[] args, VirtualCore core) {
+        sanitizeArgs(args, core, false);
+    }
+
+    public static void sanitizeArgs(Object[] args, VirtualCore core, boolean rewriteComponentNames) {
         if (args == null || core == null || !core.isTargetConfigured()) return;
         String targetPkg = core.getTargetPackageName();
         String shellPkg = core.getShellPackageName();
@@ -159,6 +192,11 @@ public final class SystemServicesSanitizerProxy {
                 }
             } else if ("android.content.AttributionSource".equals(arg.getClass().getName())) {
                 args[i] = AndroidVersionCompat.sanitizeAttributionSource(arg, shellPkg);
+            } else if (rewriteComponentNames && arg instanceof android.content.ComponentName) {
+                android.content.ComponentName cn = (android.content.ComponentName) arg;
+                if (targetPkg.equals(cn.getPackageName())) {
+                    args[i] = new android.content.ComponentName(shellPkg, cn.getClassName());
+                }
             } else if (arg instanceof android.app.job.JobInfo) {
                 fixJobInfo((android.app.job.JobInfo) arg, targetPkg, shellPkg);
             } else if (arg instanceof WorkSource) {
@@ -201,11 +239,53 @@ public final class SystemServicesSanitizerProxy {
 
     private static Object invokeSanitized(Object raw, Method method, Object[] args) throws Throwable {
         VirtualCore core = VirtualCore.get();
-        sanitizeArgs(args, core);
+        String mName = method.getName();
+        // Fast-path AppWidget queries targeting the cloned app's host widgets -> return empty int[]
+        if ("getAppWidgetIds".equals(mName) && core != null && core.isTargetConfigured() && args != null) {
+            for (Object arg : args) {
+                if (arg instanceof android.content.ComponentName
+                        && core.getTargetPackageName().equals(((android.content.ComponentName) arg).getPackageName())) {
+                    return new int[0];
+                }
+            }
+        }
+        sanitizeArgs(args, core, true);
         try {
             return method.invoke(raw, args);
         } catch (InvocationTargetException e) {
-            throw e.getTargetException();
+            Throwable cause = e.getTargetException();
+            // Safety net: if a system service rejects a nested Parcelable containing targetPkg with a
+            // cross-UID SecurityException, degrade gracefully to an empty typed default instead of crashing!
+            if (cause instanceof SecurityException && core != null && core.isTargetConfigured()) {
+                String msg = cause.getMessage();
+                if (msg != null && (msg.contains("does not belong to")
+                        || msg.contains("not in uid")
+                        || msg.contains("Calling package")
+                        || msg.contains(core.getTargetPackageName()))) {
+                    Log.w(TAG, "Gracefully handled cross-UID SecurityException in " + mName + ": " + msg);
+                    return safeEmptyReturnValue(method.getReturnType());
+                }
+            }
+            throw cause;
         }
+    }
+
+    private static Object safeEmptyReturnValue(Class<?> retType) {
+        if (retType == null || retType == void.class) return null;
+        if (retType == int[].class) return new int[0];
+        if (retType == long[].class) return new long[0];
+        if (retType == String[].class) return new String[0];
+        if (retType == byte[].class) return new byte[0];
+        if (java.util.List.class.isAssignableFrom(retType)) return java.util.Collections.emptyList();
+        if (java.util.Map.class.isAssignableFrom(retType)) return java.util.Collections.emptyMap();
+        if (retType.getName().endsWith("ParceledListSlice")) {
+            Object empty = ReflectUtils.invokeStatic(retType, "emptyList", new Class<?>[0]);
+            if (empty != null) return empty;
+            Object slice = ReflectUtils.newInstance(
+                    retType, new Class<?>[]{java.util.List.class}, java.util.Collections.emptyList()
+            );
+            if (slice != null) return slice;
+        }
+        return ServiceManagerHook.defaultValue(retType);
     }
 }

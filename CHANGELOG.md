@@ -2,6 +2,15 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.7-alpha] - 2026-11-28
+
+### Fixed — `IAppWidgetService` & Broad System Service Cross-UID Hardening
+- **Added `IAppWidgetService` + 30 More System Binder Services (`SystemServicesSanitizerProxy`)**:
+  - Hooks `appwidget` (`IAppWidgetService$Stub`), `launcherapps`, `wallpaper`, `companiondevice`, `nfc`, `usb`, `media_projection`, `wifip2p`, `wifirtt`, `wifiaware`, `isms`, `imms`, `carrier_config`, `app_search`, `slice`, `people`, `permission_checker`, `domain_verification`, `restrictions`, `print`, `backup`, `tethering`, `servicediscovery`, `vcn_management`, `color_display`, `app_hibernation`, `blob_store`, `file_integrity`, and `font` (75+ total system services).
+  - Returns empty `int[0]` cleanly for `getAppWidgetIds(ComponentName)` targeting the cloned app, fixing Android 16 `SecurityException: Package <target> does not belong to <shellUid>` thrown by desktop-widget background tasks.
+- **`ComponentName` Argument Rewriting & Cross-UID Graceful Degradation (`SystemServicesSanitizerProxy`)**:
+  - Rewrites `ComponentName` arguments targeting `targetPkg` to `shellPkg` across generic system services, and gracefully degrades nested-Parcelable cross-UID `SecurityException`s to empty typed defaults (`int[0]`, `emptyList()`, `ParceledListSlice.emptyList()`, etc.) so background SDK workers never crash the foreground clone.
+
 ## [0.7.6-alpha] - 2026-11-28
 
 ### Fixed — Real-Device Hybrid Location SDK Override (Cell Tower, Wi-Fi BSSID, GNSS/NMEA & Cross-Process Hot Reload)
