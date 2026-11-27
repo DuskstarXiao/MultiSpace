@@ -160,6 +160,8 @@ public final class SystemServicesSanitizerProxy {
                 }
             } else if ("android.content.AttributionSource".equals(arg.getClass().getName())) {
                 args[i] = AndroidVersionCompat.sanitizeAttributionSource(arg, shellPkg);
+            } else if (arg instanceof android.app.job.JobInfo) {
+                fixJobInfo((android.app.job.JobInfo) arg, targetPkg, shellPkg);
             } else if (arg instanceof WorkSource) {
                 fixWorkSource((WorkSource) arg, targetPkg, shellPkg);
             } else if (arg instanceof String[]) {
@@ -171,6 +173,19 @@ public final class SystemServicesSanitizerProxy {
                 }
             }
         }
+    }
+
+    private static void fixJobInfo(android.app.job.JobInfo job, String targetPkg, String shellPkg) {
+        try {
+            android.content.ComponentName svc = job.getService();
+            if (svc != null && targetPkg.equals(svc.getPackageName())) {
+                ReflectUtils.setFieldValue(
+                        job,
+                        "service",
+                        new android.content.ComponentName(shellPkg, "com.multispace.engine.stub.StubJobService")
+                );
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static void fixWorkSource(WorkSource ws, String targetPkg, String shellPkg) {

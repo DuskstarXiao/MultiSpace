@@ -363,17 +363,29 @@ class VirtualPackageParser(
             (intent.`package` == null || intent.`package` == target.targetPackage)
         ) {
             findActivityInfo(target.launchActivityClass)
-        } else if (cn == null && intent.`package` == target.targetPackage) {
-            val action = intent.action
-            if (!action.isNullOrBlank()) {
-                // Check host PMS resolution against the installed base APK for implicit intent-filters
-                val hostResolved = runCatching {
-                    @Suppress("DEPRECATION")
-                    context.packageManager.resolveActivity(intent, 0)?.activityInfo?.name
-                }.getOrNull()
-                findActivityInfo(hostResolved) ?: findActivityInfo(target.launchActivityClass)
-            } else {
+        } else if (cn == null && (intent.`package` == null || intent.`package` == target.targetPackage)) {
+            val hasFilterSignal = !intent.action.isNullOrBlank() || intent.data != null
+            if (hasFilterSignal) {
+                // Check host PMS resolution against the installed base APK for implicit & deep-link intents
+                val hostResolved = withPmFallback {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        context.packageManager.resolveActivity(intent, 0)?.activityInfo
+                    }.getOrNull()
+                }
+                if (hostResolved != null && hostResolved.packageName == target.targetPackage) {
+                    findActivityInfo(hostResolved.name) ?: hostResolved.apply {
+                        applicationInfo = target.packageInfo.applicationInfo
+                    }
+                } else if (intent.`package` == target.targetPackage) {
+                    findActivityInfo(target.launchActivityClass)
+                } else {
+                    null
+                }
+            } else if (intent.`package` == target.targetPackage) {
                 findActivityInfo(target.launchActivityClass)
+            } else {
+                null
             }
         } else {
             null

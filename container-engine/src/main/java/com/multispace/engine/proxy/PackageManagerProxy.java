@@ -195,6 +195,19 @@ public final class PackageManagerProxy {
                     // Pass through targetPkg directly to preserve authentic store installer metadata
                     break;
                 }
+                case "setComponentEnabledSetting": {
+                    if (args[0] instanceof ComponentName
+                            && targetPkg.equals(((ComponentName) args[0]).getPackageName())) {
+                        return null;
+                    }
+                    break;
+                }
+                case "setApplicationEnabledSetting": {
+                    if (args[0] instanceof String && targetPkg.equals(args[0])) {
+                        return null;
+                    }
+                    break;
+                }
                 default:
                     break;
             }

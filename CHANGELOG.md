@@ -2,6 +2,18 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.5-alpha] - 2026-11-28
+
+### Fixed — In-App Click & Navigation Crashes (`IContentService`, Deep-Links, `JobInfo`, Component State)
+- **Full In-Container `IContentService` Proxy (`ContentServiceProxy`)**:
+  - Hooks `ServiceManager["content"]` and `ContentResolver.sContentService` to intercept `registerContentObserver`, `unregisterContentObserver`, and `notifyChange` for target-owned `ContentProvider` URIs inside a local observer registry, eliminating cross-UID `SecurityException: Permission Denial: opening provider ... not exported from UID <hostTargetUid>` crashes when interacting with tabs/widgets/login-state observers on Android 12–16.
+- **In-Container Deep-Link & Implicit Intent Routing (`ActivityManagerProxy`, `VirtualPackageParser`)**:
+  - Resolves implicit deep-link / custom-scheme `startActivity` intents (`component == null`, `package == null`) that target the cloned app so in-app navigation stays inside the clone rather than escaping to the host app.
+  - Also wraps implicit `startService` / `bindService` intents targeting `targetPkg` into `StubService`.
+- **Additional In-App Binder Guards (`SystemServicesSanitizerProxy`, `PackageManagerProxy`, `ActivityManagerProxy`)**:
+  - Rewrites `JobInfo.service` targeting `targetPkg` to `StubJobService` for `IJobScheduler` / AndroidX `WorkManager`.
+  - Safeguards `setComponentEnabledSetting` / `setApplicationEnabledSetting` targeting `targetPkg` in `PackageManagerProxy` and blocks cross-UID host `getContentProvider` fallback on target-owned authorities.
+
 ## [0.7.4-alpha] - 2026-11-28
 
 ### Fixed — `Theme.AppCompat` Crash, `Instrumentation.mThread`, Giant-App Activity Resolution & Lazy ContentProviders

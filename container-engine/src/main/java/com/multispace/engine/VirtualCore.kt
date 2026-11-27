@@ -18,6 +18,7 @@ import com.multispace.engine.host.VirtualProcessManager
 import com.multispace.engine.proxy.ActivityClientControllerProxy
 import com.multispace.engine.proxy.ActivityManagerProxy
 import com.multispace.engine.proxy.ActivityTaskManagerProxy
+import com.multispace.engine.proxy.ContentServiceProxy
 import com.multispace.engine.proxy.LocationManagerProxy
 import com.multispace.engine.proxy.NotificationAndWindowProxy
 import com.multispace.engine.proxy.PackageManagerProxy
@@ -122,6 +123,7 @@ class VirtualCore private constructor(
         TelephonyAndIdProxy.install()
         StepCounterProxy.install(hostContext)
         NotificationAndWindowProxy.install()
+        ContentServiceProxy.install()
         SystemServicesSanitizerProxy.install()
         HCallbackHook.install()
         InstrumentationHook.install()

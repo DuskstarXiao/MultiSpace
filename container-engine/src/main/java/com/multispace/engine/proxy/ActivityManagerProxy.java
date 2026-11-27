@@ -343,6 +343,12 @@ public final class ActivityManagerProxy {
                         if (localHolder != null) {
                             return localHolder;
                         }
+                        // If the authority belongs to the target app (non-exported host UID) and failed to
+                        // instantiate locally, return null rather than letting AMS throw cross-UID SecurityException!
+                        if (core.getPackageParser().findProviderByAuthority(auth) != null) {
+                            Log.w(TAG, "Blocked cross-UID fallback for target-owned provider: " + auth);
+                            return null;
+                        }
                         // 2. Wrap ALL external system ContentProviders (settings, media, etc.)
                         //    to rewrite Android 12~16 AttributionSource/callingPkg and spoof ANDROID_ID
                         Object holder = invokeRaw(method, args);
@@ -500,6 +506,14 @@ public final class ActivityManagerProxy {
                         args[i] = pm.wrapServiceIntent(intent, targetPkg, cn.getClassName(), proc);
                         return;
                     }
+                    if (cn == null && targetPkg.equals(intent.getPackage())) {
+                        android.content.pm.ResolveInfo ri = parser.resolveServiceIntent(intent);
+                        if (ri != null && ri.serviceInfo != null) {
+                            String proc = ri.serviceInfo.processName != null ? ri.serviceInfo.processName : targetPkg;
+                            args[i] = pm.wrapServiceIntent(intent, targetPkg, ri.serviceInfo.name, proc);
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -539,9 +553,9 @@ public final class ActivityManagerProxy {
             if (cn != null && targetPkg.equals(cn.getPackageName())) {
                 return parser.findActivityInfo(cn.getClassName());
             }
-            if (cn == null && targetPkg.equals(intent.getPackage())) {
+            if (cn == null && (targetPkg.equals(intent.getPackage()) || intent.getPackage() == null)) {
                 android.content.pm.ResolveInfo ri = parser.resolveActivityIntent(intent);
-                if (ri != null && ri.activityInfo != null) {
+                if (ri != null && ri.activityInfo != null && targetPkg.equals(ri.activityInfo.packageName)) {
                     return ri.activityInfo;
                 }
             }
