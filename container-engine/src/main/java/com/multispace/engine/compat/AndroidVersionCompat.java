@@ -114,16 +114,62 @@ public final class AndroidVersionCompat {
     }
 
     /**
-     * Fixes Android 12+ Context AttributionSource packageName to match the shell host package
-     * when talking to system Binder services so AppOps does not throw UID/package mismatch.
+     * Fixes Android 12~16 Context mOpPackageName, AttributionSource, and ContentResolver.mPackageName
+     * to match the shell host package so AppOps/SettingsProvider never throw UID/package mismatch.
      */
     public static void fixContextPackageForBinder(Context context, String shellHostPackage) {
         if (context == null || shellHostPackage == null) return;
         ReflectUtils.setFieldValue(context, "mOpPackageName", shellHostPackage);
         if (Build.VERSION.SDK_INT >= API_S) {
             Object attrSource = ReflectUtils.getFieldValue(context, "mAttributionSource");
-            fixAttributionSource(attrSource, shellHostPackage);
+            if (attrSource != null) {
+                Object sanitized = sanitizeAttributionSource(attrSource, shellHostPackage);
+                if (sanitized != null && sanitized != attrSource) {
+                    ReflectUtils.setFieldValue(context, "mAttributionSource", sanitized);
+                }
+            }
         }
+        try {
+            Object cr = ReflectUtils.getFieldValue(context, "mContentResolver");
+            if (cr != null) {
+                ReflectUtils.setFieldValue(cr, "mPackageName", shellHostPackage);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Sanitizes an Android 12~16 AttributionSource BOTH in-place (mutating mAttributionSourceState
+     * and recursive next[] states) AND by returning a freshly constructed public-API
+     * AttributionSource.Builder instance bound to myUid()/myPid()/shellHostPackage.
+     */
+    public static Object sanitizeAttributionSource(Object attrSource, String shellHostPackage) {
+        if (attrSource == null || shellHostPackage == null) return attrSource;
+        fixAttributionSource(attrSource, shellHostPackage);
+        if (Build.VERSION.SDK_INT >= API_S && attrSource instanceof android.content.AttributionSource) {
+            try {
+                android.content.AttributionSource orig = (android.content.AttributionSource) attrSource;
+                android.content.AttributionSource.Builder builder =
+                        new android.content.AttributionSource.Builder(android.os.Process.myUid())
+                                .setPackageName(shellHostPackage)
+                                .setAttributionTag(orig.getAttributionTag());
+                if (Build.VERSION.SDK_INT >= API_U) {
+                    ReflectUtils.invoke(builder, "setPid", new Class<?>[]{int.class}, android.os.Process.myPid());
+                    Object deviceId = ReflectUtils.invoke(orig, "getDeviceId", new Class<?>[0]);
+                    if (deviceId instanceof Integer) {
+                        ReflectUtils.invoke(builder, "setDeviceId", new Class<?>[]{int.class}, deviceId);
+                    }
+                }
+                android.content.AttributionSource origNext = orig.getNext();
+                if (origNext != null) {
+                    Object sanitizedNext = sanitizeAttributionSource(origNext, shellHostPackage);
+                    if (sanitizedNext instanceof android.content.AttributionSource) {
+                        builder.setNext((android.content.AttributionSource) sanitizedNext);
+                    }
+                }
+                return builder.build();
+            } catch (Throwable ignored) {}
+        }
+        return attrSource;
     }
 
     public static void fixAttributionSource(Object attrSource, String shellHostPackage) {
@@ -132,12 +178,22 @@ public final class AndroidVersionCompat {
         int depth = 0;
         while (cur != null && depth < 6) {
             Object state = ReflectUtils.getFieldValue(cur, "mAttributionSourceState");
-            if (state != null) {
-                ReflectUtils.setFieldValue(state, "packageName", shellHostPackage);
-                ReflectUtils.setFieldValue(state, "uid", android.os.Process.myUid());
-            }
+            fixAttributionSourceState(state, shellHostPackage, 0);
             cur = ReflectUtils.invoke(cur, "getNext", new Class<?>[0]);
             depth++;
+        }
+    }
+
+    private static void fixAttributionSourceState(Object state, String shellHostPackage, int depth) {
+        if (state == null || depth >= 6) return;
+        ReflectUtils.setFieldValue(state, "packageName", shellHostPackage);
+        ReflectUtils.setFieldValue(state, "uid", android.os.Process.myUid());
+        ReflectUtils.setFieldValue(state, "pid", android.os.Process.myPid());
+        Object nextArr = ReflectUtils.getFieldValue(state, "next");
+        if (nextArr instanceof Object[]) {
+            for (Object child : (Object[]) nextArr) {
+                fixAttributionSourceState(child, shellHostPackage, depth + 1);
+            }
         }
     }
 }

@@ -48,7 +48,28 @@ public final class SystemServicesSanitizerProxy {
             {Context.VIBRATOR_SERVICE, "android.os.IVibratorService$Stub"},
             {"bluetooth_manager", "android.bluetooth.IBluetoothManager$Stub"},
             {Context.TELECOM_SERVICE, "com.android.internal.telecom.ITelecomService$Stub"},
-            {"media_router", "android.media.IMediaRouterService$Stub"}
+            {"media_router", "android.media.IMediaRouterService$Stub"},
+            {Context.ACCESSIBILITY_SERVICE, "android.view.accessibility.IAccessibilityManager$Stub"},
+            {Context.UI_MODE_SERVICE, "android.app.IUiModeManager$Stub"},
+            {"netstats", "android.net.INetworkStatsService$Stub"},
+            {"network_management", "android.os.INetworkManagementService$Stub"},
+            {"media_metrics", "android.media.metrics.IMediaMetricsManager$Stub"},
+            {"statusbar", "com.android.internal.statusbar.IStatusBarService$Stub"},
+            {"biometric", "android.hardware.biometrics.IAuthService$Stub"},
+            {"fingerprint", "android.hardware.fingerprint.IFingerprintService$Stub"},
+            {"locale", "android.app.ILocaleManager$Stub"},
+            {"grammatical_inflection", "android.app.IGrammaticalInflectionManager$Stub"},
+            {"role", "android.app.role.IRoleManager$Stub"},
+            {"game", "android.app.IGameManagerService$Stub"},
+            {"sensor_privacy", "android.hardware.ISensorPrivacyManager$Stub"},
+            {"textservices", "com.android.internal.textservice.ITextServicesManager$Stub"},
+            {"dropbox", "com.android.internal.os.IDropBoxManagerService$Stub"},
+            {"webviewupdate", "android.webkit.IWebViewUpdateService$Stub"},
+            {"crossprofileapps", "android.content.pm.ICrossProfileApps$Stub"},
+            {"virtualdevice", "android.companion.virtual.IVirtualDeviceManager$Stub"},
+            {"isub", "com.android.internal.telephony.ISub$Stub"},
+            {"telephony.registry", "com.android.internal.telephony.ITelephonyRegistry$Stub"},
+            {"security", "miui.security.ISecurityManager$Stub"}
     };
 
     private SystemServicesSanitizerProxy() {}
@@ -68,7 +89,57 @@ public final class SystemServicesSanitizerProxy {
                 // Skip services absent on older/OEM Android versions
             }
         }
+        hookCachedManagerSingletons();
         Log.i(TAG, "Installed package/AttributionSource sanitizer on " + hooked + " system services (API " + Build.VERSION.SDK_INT + ").");
+    }
+
+    /**
+     * Wraps pre-cached static service handles inside singletons initialized before Application.attachBaseContext()
+     * (e.g. DisplayManagerGlobal.sInstance.mDm, AccessibilityManager.sInstance.mService).
+     */
+    private static void hookCachedManagerSingletons() {
+        wrapSingletonField("android.hardware.display.DisplayManagerGlobal", "sInstance", "mDm");
+        wrapSingletonField("android.view.accessibility.AccessibilityManager", "sInstance", "mService");
+        wrapSingletonField("android.view.inputmethod.InputMethodManager", "sInstance", "mService");
+        wrapStaticField("android.net.ConnectivityManager", "sService");
+    }
+
+    private static void wrapSingletonField(String className, String singletonField, String serviceField) {
+        try {
+            Class<?> cls = ReflectUtils.findClass(className);
+            if (cls == null) return;
+            Object inst = ReflectUtils.getStaticFieldValue(cls, singletonField);
+            if (inst == null) return;
+            Object raw = ReflectUtils.getFieldValue(inst, serviceField);
+            if (raw == null || java.lang.reflect.Proxy.isProxyClass(raw.getClass())) return;
+            Class<?>[] ifaces = raw.getClass().getInterfaces();
+            if (ifaces.length == 0) return;
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    raw.getClass().getClassLoader(),
+                    ifaces,
+                    (p, m, a) -> invokeSanitized(raw, m, a)
+            );
+            ReflectUtils.setFieldValue(inst, serviceField, proxy);
+            Log.i(TAG, "Wrapped pre-cached singleton " + className + "." + serviceField);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void wrapStaticField(String className, String serviceField) {
+        try {
+            Class<?> cls = ReflectUtils.findClass(className);
+            if (cls == null) return;
+            Object raw = ReflectUtils.getStaticFieldValue(cls, serviceField);
+            if (raw == null || java.lang.reflect.Proxy.isProxyClass(raw.getClass())) return;
+            Class<?>[] ifaces = raw.getClass().getInterfaces();
+            if (ifaces.length == 0) return;
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    raw.getClass().getClassLoader(),
+                    ifaces,
+                    (p, m, a) -> invokeSanitized(raw, m, a)
+            );
+            ReflectUtils.setStaticFieldValue(cls, serviceField, proxy);
+            Log.i(TAG, "Wrapped pre-cached static " + className + "." + serviceField);
+        } catch (Throwable ignored) {}
     }
 
     public static void sanitizeArgs(Object[] args, VirtualCore core) {
@@ -88,7 +159,7 @@ public final class SystemServicesSanitizerProxy {
                     args[i] = s.replace(targetPkg, shellPkg);
                 }
             } else if ("android.content.AttributionSource".equals(arg.getClass().getName())) {
-                AndroidVersionCompat.fixAttributionSource(arg, shellPkg);
+                args[i] = AndroidVersionCompat.sanitizeAttributionSource(arg, shellPkg);
             } else if (arg instanceof WorkSource) {
                 fixWorkSource((WorkSource) arg, targetPkg, shellPkg);
             } else if (arg instanceof String[]) {

@@ -115,13 +115,7 @@ public final class WifiAndDeviceProxy {
         VirtualCore core = VirtualCore.get();
         if (core == null) return invokeRaw(raw, method, args);
 
-        if (args != null && core.isTargetConfigured()) {
-            String targetPkg = core.getTargetPackageName();
-            String shellPkg = core.getShellPackageName();
-            for (int i = 0; i < args.length; i++) {
-                if (targetPkg.equals(args[i])) args[i] = shellPkg;
-            }
-        }
+        SystemServicesSanitizerProxy.sanitizeArgs(args, core);
 
         CloneConfig cfg = core.getEnvStore().loadConfig();
         WifiProfile wifi = cfg.getWifi();

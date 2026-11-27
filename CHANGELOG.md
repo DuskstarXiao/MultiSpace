@@ -2,6 +2,18 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.2-alpha] - 2026-11-27
+
+### Fixed — Android 16 (API 36) `Activity.attach()` / `SettingsProvider` Crash
+- **Pre-Cached `Settings.*` & `ActivityThread.mProviderMap` `IContentProvider` Wrapping (`ActivityManagerProxy`)**:
+  - Pre-warms and dynamically scans all `Settings.Global` / `Settings.Secure` / `Settings.System` / `Settings.Config` (plus OEM Settings classes) `ContentProviderHolder` / `NameValueCache` caches AND `ActivityThread.mProviderMap` records at hook installation, post-target-bind, and pre-`Activity.attach()` (`InstrumentationHook.newActivity`).
+  - Also intercepts `IActivityManager.getContentProviderExternal` alongside `getContentProvider`.
+  - Resolves real-device Android 16 (API 36) `SecurityException: Package <target> does not belong to <shellUid>` thrown during `Activity.attach() -> PhoneWindow.<init>() -> Settings.Global.getInt() -> ContentProviderProxy.call()`.
+- **Official Public-API `AttributionSource.Builder` Sanitization (`AndroidVersionCompat`, `SystemServicesSanitizerProxy`)**:
+  - Replaces `AttributionSource` Binder arguments with freshly constructed `AttributionSource.Builder(myUid()).setPackageName(shellPkg)` instances (preserving `attributionTag`, `pid`, `deviceId`, and recursively sanitized `next` chains) in addition to in-place `mAttributionSourceState` mutation, and patches `ContextImpl.mContentResolver.mPackageName`.
+- **Expanded System Service & Pre-Cached Singleton Coverage (`SystemServicesSanitizerProxy`, `NotificationAndWindowProxy`, `WifiAndDeviceProxy`, `LocationManagerProxy`, `TelephonyAndIdProxy`)**:
+  - Expanded universal package/`AttributionSource`/`WorkSource` sanitization across 45+ Android system services (`accessibility`, `uimode`, `netstats`, `network_management`, `media_metrics`, `statusbar`, `biometric`, `fingerprint`, `locale`, `grammatical_inflection`, `role`, `game`, `sensor_privacy`, `textservices`, `dropbox`, `webviewupdate`, `crossprofileapps`, `virtualdevice`, `isub`, `telephony.registry`, OEM `security`) plus pre-cached static singletons (`DisplayManagerGlobal.sInstance.mDm`, `AccessibilityManager.sInstance.mService`, `InputMethodManager.sInstance.mService`, `ConnectivityManager.sService`).
+
 ## [0.7.1-alpha] - 2026-11-27
 
 ### Fixed — Android 12–16 Real-Device Clone Launch Stability & 16KB Compliance

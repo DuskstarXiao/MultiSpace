@@ -49,6 +49,9 @@ public final class InstrumentationHook extends Instrumentation {
             boolean isStub = className.startsWith("com.multispace.shell.")
                     || className.startsWith("com.multispace.engine.stub.");
             if (!isStub) {
+                // Ensure any pre-cached Settings / ActivityThread.mProviderMap IContentProviders
+                // are wrapped BEFORE Activity.attach() -> PhoneWindow.<init>() queries Settings.Global!
+                com.multispace.engine.proxy.ActivityManagerProxy.hookCachedContentProviders();
                 try {
                     return (Activity) targetCl.loadClass(className).getDeclaredConstructor().newInstance();
                 } catch (Throwable t) {

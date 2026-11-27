@@ -60,6 +60,211 @@ public final class ActivityManagerProxy {
         } catch (Throwable t) {
             Log.e(TAG, "Failed to install IActivityManagerProxy", t);
         }
+        hookCachedContentProviders();
+    }
+
+    /**
+     * Wraps IContentProvider instances that were already cached BEFORE VirtualCore.installAllHooks()
+     * ran — most critically Settings.Global / Secure / System / Config (accessed during
+     * ActivityThread.handleBindApplication on OEM Android 14~16 ROMs) and ActivityThread.mProviderMap.
+     * Prevents "SecurityException: Package <target> does not belong to <shellUid>" inside
+     * Activity.attach() -> PhoneWindow.<init>() -> Settings.Global.getInt()!
+     */
+    @SuppressWarnings("unchecked")
+    public static void hookCachedContentProviders() {
+        VirtualCore core = VirtualCore.get();
+        if (core == null || !core.isTargetConfigured()) return;
+        int wrapped = 0;
+
+        // 0. Ensure Settings.Global / Secure / System holders are initialized using the shell's own
+        //    valid Context so their cached IContentProvider handles exist and get wrapped immediately.
+        try {
+            android.content.ContentResolver hostCr = core.getHostContext().getContentResolver();
+            android.provider.Settings.Global.getString(hostCr, android.provider.Settings.Global.AIRPLANE_MODE_ON);
+            android.provider.Settings.Secure.getString(hostCr, android.provider.Settings.Secure.ANDROID_ID);
+            android.provider.Settings.System.getString(hostCr, android.provider.Settings.System.SCREEN_BRIGHTNESS);
+        } catch (Throwable ignored) {}
+
+        // 1. Scan ALL static fields of Settings.* (including OEM Settings classes) for any
+        //    ContentProviderHolder / NameValueCache / IContentProvider and wrap their provider handles.
+        String[] settingsClasses = new String[]{
+                "android.provider.Settings$Global",
+                "android.provider.Settings$Secure",
+                "android.provider.Settings$System",
+                "android.provider.Settings$Config",
+                "android.provider.Settings",
+                "android.provider.MiuiSettings$Global",
+                "android.provider.MiuiSettings$Secure",
+                "android.provider.MiuiSettings$System"
+        };
+        for (String clsName : settingsClasses) {
+            try {
+                Class<?> cls = ReflectUtils.findClass(clsName);
+                if (cls == null) continue;
+                for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    Object val = f.get(null);
+                    if (val == null) continue;
+                    String typeName = val.getClass().getName();
+                    if (typeName.contains("ContentProviderHolder")) {
+                        if (wrapSettingsHolder(val, core)) wrapped++;
+                    } else if (typeName.contains("NameValueCache")) {
+                        Object cacheHolder = ReflectUtils.getFieldValue(val, "mProviderHolder");
+                        if (wrapSettingsHolder(cacheHolder, core)) wrapped++;
+                        for (java.lang.reflect.Field nf : val.getClass().getDeclaredFields()) {
+                            nf.setAccessible(true);
+                            Object nv = nf.get(val);
+                            if (nv != null && nv != cacheHolder && nv.getClass().getName().contains("ContentProviderHolder")) {
+                                if (wrapSettingsHolder(nv, core)) wrapped++;
+                            }
+                        }
+                    } else if (typeName.contains("ContentProviderProxy") || typeName.contains("IContentProvider")) {
+                        if (!Proxy.isProxyClass(val.getClass())) {
+                            Object wrappedCp = wrapRawIContentProvider(val, "settings", core);
+                            if (wrappedCp != null && wrappedCp != val) {
+                                f.set(null, wrappedCp);
+                                wrapped++;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 2. Wrap every already-cached ProviderClientRecord in ActivityThread.mProviderMap
+        try {
+            Class<?> atClass = ReflectUtils.findClass("android.app.ActivityThread");
+            Object at = ReflectUtils.invokeStatic(atClass, "currentActivityThread", new Class<?>[0]);
+            if (at != null) {
+                Object mapObj = ReflectUtils.getFieldValue(at, "mProviderMap");
+                if (mapObj instanceof java.util.Map) {
+                    java.util.Map<?, ?> map = (java.util.Map<?, ?>) mapObj;
+                    for (Object rec : map.values()) {
+                        if (rec == null) continue;
+                        String auth = extractAuthorityFromProviderRecord(rec);
+                        Object rawP = ReflectUtils.getFieldValue(rec, "mProvider");
+                        if (rawP != null && !Proxy.isProxyClass(rawP.getClass())) {
+                            Object wrappedP = wrapRawIContentProvider(rawP, auth, core);
+                            if (wrappedP != null && wrappedP != rawP) {
+                                ReflectUtils.setFieldValue(rec, "mProvider", wrappedP);
+                                wrapped++;
+                            }
+                        }
+                        Object holder = ReflectUtils.getFieldValue(rec, "mHolder");
+                        if (holder != null) {
+                            Object holderP = ReflectUtils.getFieldValue(holder, "provider");
+                            if (holderP != null && !Proxy.isProxyClass(holderP.getClass())) {
+                                Object wrappedP = wrapRawIContentProvider(holderP, auth, core);
+                                if (wrappedP != null && wrappedP != holderP) {
+                                    ReflectUtils.setFieldValue(holder, "provider", wrappedP);
+                                    wrapped++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "hookCachedContentProviders mProviderMap warning", t);
+        }
+
+        if (wrapped > 0) {
+            Log.i(TAG, "Wrapped " + wrapped + " pre-cached IContentProvider handles (Settings / mProviderMap).");
+        }
+    }
+
+    private static boolean wrapSettingsHolder(Object settingsHolder, VirtualCore core) {
+        if (settingsHolder == null) return false;
+        boolean changed = false;
+        Object rawCp = ReflectUtils.getFieldValue(settingsHolder, "mContentProvider");
+        if (rawCp != null && !Proxy.isProxyClass(rawCp.getClass())) {
+            Object wrappedCp = wrapRawIContentProvider(rawCp, "settings", core);
+            if (wrappedCp != null && wrappedCp != rawCp) {
+                changed |= ReflectUtils.setFieldValue(settingsHolder, "mContentProvider", wrappedCp);
+            }
+        }
+        // Fallback field scan in case an OEM or Android 16+ renamed mContentProvider
+        try {
+            Class<?> icpClass = ReflectUtils.findClass("android.content.IContentProvider");
+            for (java.lang.reflect.Field f : settingsHolder.getClass().getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                f.setAccessible(true);
+                Object v = f.get(settingsHolder);
+                if (v == null || Proxy.isProxyClass(v.getClass())) continue;
+                boolean isIcp = (icpClass != null && icpClass.isInstance(v))
+                        || v.getClass().getName().contains("ContentProviderProxy");
+                if (isIcp) {
+                    Object wrappedCp = wrapRawIContentProvider(v, "settings", core);
+                    if (wrappedCp != null && wrappedCp != v) {
+                        f.set(settingsHolder, wrappedCp);
+                        changed = true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return changed;
+    }
+
+    private static String extractAuthorityFromProviderRecord(Object rec) {
+        try {
+            Object names = ReflectUtils.getFieldValue(rec, "mNames");
+            if (names instanceof String[] && ((String[]) names).length > 0) {
+                return ((String[]) names)[0];
+            }
+            Object holder = ReflectUtils.getFieldValue(rec, "mHolder");
+            if (holder != null) {
+                Object info = ReflectUtils.getFieldValue(holder, "info");
+                if (info instanceof ProviderInfo && ((ProviderInfo) info).authority != null) {
+                    return ((ProviderInfo) info).authority;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    static Object wrapRawIContentProvider(Object rawProvider, String auth, VirtualCore core) {
+        if (rawProvider == null || Proxy.isProxyClass(rawProvider.getClass())) return rawProvider;
+        try {
+            Class<?>[] ifaces = rawProvider.getClass().getInterfaces();
+            if (ifaces.length == 0) {
+                Class<?> icp = ReflectUtils.findClass("android.content.IContentProvider");
+                if (icp == null) return rawProvider;
+                ifaces = new Class<?>[]{icp};
+            }
+            final boolean isSettings = "settings".equals(auth);
+            return Proxy.newProxyInstance(
+                    rawProvider.getClass().getClassLoader(),
+                    ifaces,
+                    (p, m, a) -> {
+                        SystemServicesSanitizerProxy.sanitizeArgs(a, core);
+                        if (isSettings && "call".equals(m.getName()) && a != null) {
+                            DeviceProfile dev = core.getEnvStore().loadConfig().getDevice();
+                            if (dev.getEnabled() && !dev.getAndroidId().isEmpty()) {
+                                boolean isGetSecure = false;
+                                boolean isAndroidId = false;
+                                for (Object arg : a) {
+                                    if ("GET_secure".equals(arg)) isGetSecure = true;
+                                    if ("android_id".equals(arg)) isAndroidId = true;
+                                }
+                                if (isGetSecure && isAndroidId) {
+                                    Bundle fake = new Bundle();
+                                    fake.putString("value", dev.getAndroidId());
+                                    return fake;
+                                }
+                            }
+                        }
+                        try {
+                            return m.invoke(rawProvider, a);
+                        } catch (InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    }
+            );
+        } catch (Throwable t) {
+            Log.w(TAG, "wrapRawIContentProvider failed for " + auth, t);
+            return rawProvider;
+        }
     }
 
     static final class Handler implements InvocationHandler {
@@ -88,15 +293,7 @@ public final class ActivityManagerProxy {
             String shellPkg = core.getShellPackageName();
             String targetPkg = core.getTargetPackageName();
 
-            if (args != null) {
-                for (int i = 0; i < args.length; i++) {
-                    if (targetPkg.equals(args[i])) {
-                        args[i] = shellPkg;
-                    } else if (args[i] != null && "android.content.AttributionSource".equals(args[i].getClass().getName())) {
-                        AndroidVersionCompat.fixAttributionSource(args[i], shellPkg);
-                    }
-                }
-            }
+            SystemServicesSanitizerProxy.sanitizeArgs(args, core);
 
             switch (name) {
                 case "startActivity":
@@ -135,8 +332,11 @@ public final class ActivityManagerProxy {
                     }
                     break;
 
-                case "getContentProvider": {
-                    String auth = findAuthorityArg(args);
+                case "getContentProvider":
+                case "getContentProviderExternal": {
+                    String auth = "getContentProviderExternal".equals(name)
+                            ? (args != null && args.length > 0 && args[0] instanceof String ? (String) args[0] : null)
+                            : findAuthorityArg(args);
                     if (auth != null) {
                         // 1. Route target's own local ContentProvider directly to isolated in-process instance
                         Object localHolder = tryBuildLocalProviderHolder(auth, core);
@@ -144,7 +344,7 @@ public final class ActivityManagerProxy {
                             return localHolder;
                         }
                         // 2. Wrap ALL external system ContentProviders (settings, media, etc.)
-                        //    to rewrite Android 12+ AttributionSource/callingPkg and spoof ANDROID_ID
+                        //    to rewrite Android 12~16 AttributionSource/callingPkg and spoof ANDROID_ID
                         Object holder = invokeRaw(method, args);
                         wrapExternalProviderHolder(holder, auth, core);
                         return holder;
@@ -221,49 +421,10 @@ public final class ActivityManagerProxy {
             try {
                 Object rawProvider = ReflectUtils.getFieldValue(holder, "provider");
                 if (rawProvider == null || Proxy.isProxyClass(rawProvider.getClass())) return;
-
-                final String targetPkg = core.getTargetPackageName();
-                final String shellPkg = core.getShellPackageName();
-                final boolean isSettings = "settings".equals(auth);
-
-                Object proxyProvider = Proxy.newProxyInstance(
-                        rawProvider.getClass().getClassLoader(),
-                        rawProvider.getClass().getInterfaces(),
-                        (p, m, a) -> {
-                            // Fix AttributionSource and callingPackage string so Android 12+ AppOps check passes
-                            if (a != null) {
-                                for (int i = 0; i < a.length; i++) {
-                                    if (targetPkg.equals(a[i])) {
-                                        a[i] = shellPkg;
-                                    } else if (a[i] != null && "android.content.AttributionSource".equals(a[i].getClass().getName())) {
-                                        AndroidVersionCompat.fixAttributionSource(a[i], shellPkg);
-                                    }
-                                }
-                            }
-                            if (isSettings && "call".equals(m.getName()) && a != null) {
-                                DeviceProfile dev = core.getEnvStore().loadConfig().getDevice();
-                                if (dev.getEnabled() && !dev.getAndroidId().isEmpty()) {
-                                    boolean isGetSecure = false;
-                                    boolean isAndroidId = false;
-                                    for (Object arg : a) {
-                                        if ("GET_secure".equals(arg)) isGetSecure = true;
-                                        if ("android_id".equals(arg)) isAndroidId = true;
-                                    }
-                                    if (isGetSecure && isAndroidId) {
-                                        Bundle fake = new Bundle();
-                                        fake.putString("value", dev.getAndroidId());
-                                        return fake;
-                                    }
-                                }
-                            }
-                            try {
-                                return m.invoke(rawProvider, a);
-                            } catch (InvocationTargetException e) {
-                                throw e.getTargetException();
-                            }
-                        }
-                );
-                ReflectUtils.setFieldValue(holder, "provider", proxyProvider);
+                Object proxyProvider = wrapRawIContentProvider(rawProvider, auth, core);
+                if (proxyProvider != null && proxyProvider != rawProvider) {
+                    ReflectUtils.setFieldValue(holder, "provider", proxyProvider);
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "wrapExternalProviderHolder failed for " + auth, t);
             }

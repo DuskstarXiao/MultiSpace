@@ -59,14 +59,7 @@ public final class TelephonyAndIdProxy {
     }
 
     private static void sanitizeCallingPkg(Object[] args, VirtualCore core) {
-        if (args == null || !core.isTargetConfigured()) return;
-        String targetPkg = core.getTargetPackageName();
-        String shellPkg = core.getShellPackageName();
-        for (int i = 0; i < args.length; i++) {
-            if (targetPkg.equals(args[i])) {
-                args[i] = shellPkg;
-            }
-        }
+        SystemServicesSanitizerProxy.sanitizeArgs(args, core);
     }
 
     private static Object handleTelephony(Object raw, Method method, Object[] args) throws Throwable {

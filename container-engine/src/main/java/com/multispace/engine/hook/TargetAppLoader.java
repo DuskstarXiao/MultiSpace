@@ -109,6 +109,7 @@ public final class TargetAppLoader {
             // 5. Authentic AOSP startup sequence:
             //    attach(baseCtx) -> installLocalProviders -> load Xposed modules -> Application.onCreate()
             sTargetApplication = createTargetApplication(shellCtx, loadedApk, targetAi, targetCl, prepared);
+            com.multispace.engine.proxy.ActivityManagerProxy.hookCachedContentProviders();
 
             // 6. Post-bind backup ELF GOT sweep for any native libs loaded during Application.onCreate()
             try {

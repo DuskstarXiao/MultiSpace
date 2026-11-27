@@ -56,18 +56,8 @@ public final class LocationManagerProxy {
         VirtualCore core = VirtualCore.get();
         if (core == null) return invokeRaw(raw, method, args);
 
-        // Fix callingPackage & Android 12+ AttributionSource arguments
-        if (args != null && core.isTargetConfigured()) {
-            String targetPkg = core.getTargetPackageName();
-            String shellPkg = core.getShellPackageName();
-            for (int i = 0; i < args.length; i++) {
-                if (targetPkg.equals(args[i])) {
-                    args[i] = shellPkg;
-                } else if (args[i] != null && "android.content.AttributionSource".equals(args[i].getClass().getName())) {
-                    com.multispace.engine.compat.AndroidVersionCompat.fixAttributionSource(args[i], shellPkg);
-                }
-            }
-        }
+        // Fix callingPackage, WorkSource, and Android 12~16 AttributionSource arguments
+        SystemServicesSanitizerProxy.sanitizeArgs(args, core);
 
         LocationProfile locProfile = core.getEnvStore().loadConfig().getLocation();
         if (!locProfile.getEnabled()) {

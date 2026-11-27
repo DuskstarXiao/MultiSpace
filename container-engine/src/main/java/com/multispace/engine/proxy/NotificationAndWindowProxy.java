@@ -101,15 +101,13 @@ public final class NotificationAndWindowProxy {
         if (core != null && core.isTargetConfigured() && args != null) {
             String targetPkg = core.getTargetPackageName();
             String shellPkg = core.getShellPackageName();
-            for (int i = 0; i < args.length; i++) {
-                Object arg = args[i];
+            SystemServicesSanitizerProxy.sanitizeArgs(args, core);
+            for (Object arg : args) {
                 if (arg instanceof WindowManager.LayoutParams) {
                     WindowManager.LayoutParams lp = (WindowManager.LayoutParams) arg;
                     if (lp.packageName == null || targetPkg.equals(lp.packageName)) {
                         lp.packageName = shellPkg;
                     }
-                } else if (targetPkg.equals(arg)) {
-                    args[i] = shellPkg;
                 }
             }
         }
@@ -118,18 +116,7 @@ public final class NotificationAndWindowProxy {
 
     private static Object handleBinderCall(Object raw, Method method, Object[] args) throws Throwable {
         VirtualCore core = VirtualCore.get();
-        if (core != null && core.isTargetConfigured() && args != null) {
-            String targetPkg = core.getTargetPackageName();
-            String shellPkg = core.getShellPackageName();
-            for (int i = 0; i < args.length; i++) {
-                Object arg = args[i];
-                if (targetPkg.equals(arg)) {
-                    args[i] = shellPkg;
-                } else if (arg != null && "android.content.AttributionSource".equals(arg.getClass().getName())) {
-                    AndroidVersionCompat.fixAttributionSource(arg, shellPkg);
-                }
-            }
-        }
+        SystemServicesSanitizerProxy.sanitizeArgs(args, core);
         return invokeRaw(raw, method, args);
     }
 
