@@ -1,0 +1,4 @@
+-keep class com.multispace.engine.** { *; }
+-keep class de.robv.android.xposed.** { *; }
+-keep class com.bytedance.android.bytehook.** { *; }
+-keep class org.lsposed.hiddenapibypass.** { *; }

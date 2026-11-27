@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <application
+        android:name="com.multispace.shell.ShellApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="MultiSpace Clone"
+        android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+
+        <!-- Metadata placeholders rewritten by BinaryAxmlRewriter during clone creation -->
+        <meta-data android:name="ms.target_pkg" android:value="" />
+        <meta-data android:name="ms.instance_id" android:value="" />
+        <meta-data android:name="ms.host_pkg" android:value="" />
+        <meta-data android:name="ms.host_cert_sha256" android:value="" />
+        <meta-data android:name="ms.apk_mode" android:value="0" />
+        <meta-data android:name="ms.display_name" android:value="MultiSpace Clone" />
+        <meta-data android:name="ms.shell_version" android:value="100" />
+
+        <!-- Desktop launcher entry for this standalone clone -->
+        <activity
+            android:name="com.multispace.shell.ShellLauncherActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Signature-guarded IPC bridge for host manager app -->
+        <provider
+            android:name="com.multispace.shell.ShellBridgeProvider"
+            android:authorities="${applicationId}.ms.bridge"
+            android:exported="true" />
+
+        <!-- Container-scoped Camera Privacy Shield Activity -->
+        <activity
+            android:name="com.multispace.engine.stub.StubCameraProxyActivity"
+            android:exported="false"
+            android:process=":p0"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Static Stub Activity Pool (:p0 .. :p9) -->
+        <activity android:name="com.multispace.engine.stub.StubActivity$P0" android:exported="false" android:process=":p0" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P1" android:exported="false" android:process=":p1" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P2" android:exported="false" android:process=":p2" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P3" android:exported="false" android:process=":p3" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P4" android:exported="false" android:process=":p4" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P5" android:exported="false" android:process=":p5" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P6" android:exported="false" android:process=":p6" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P7" android:exported="false" android:process=":p7" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P8" android:exported="false" android:process=":p8" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubActivity$P9" android:exported="false" android:process=":p9" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+
+        <!-- Translucent/Dialog Stub Activity Pool -->
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P0" android:exported="false" android:process=":p0" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P1" android:exported="false" android:process=":p1" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P2" android:exported="false" android:process=":p2" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P3" android:exported="false" android:process=":p3" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P4" android:exported="false" android:process=":p4" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P5" android:exported="false" android:process=":p5" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P6" android:exported="false" android:process=":p6" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P7" android:exported="false" android:process=":p7" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P8" android:exported="false" android:process=":p8" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name="com.multispace.engine.stub.StubDialogActivity$P9" android:exported="false" android:process=":p9" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
+
+        <!-- Static Stub Service Pool (:p0 .. :p9) -->
+        <service android:name="com.multispace.engine.stub.StubService$P0" android:exported="false" android:process=":p0" />
+        <service android:name="com.multispace.engine.stub.StubService$P1" android:exported="false" android:process=":p1" />
+        <service android:name="com.multispace.engine.stub.StubService$P2" android:exported="false" android:process=":p2" />
+        <service android:name="com.multispace.engine.stub.StubService$P3" android:exported="false" android:process=":p3" />
+        <service android:name="com.multispace.engine.stub.StubService$P4" android:exported="false" android:process=":p4" />
+        <service android:name="com.multispace.engine.stub.StubService$P5" android:exported="false" android:process=":p5" />
+        <service android:name="com.multispace.engine.stub.StubService$P6" android:exported="false" android:process=":p6" />
+        <service android:name="com.multispace.engine.stub.StubService$P7" android:exported="false" android:process=":p7" />
+        <service android:name="com.multispace.engine.stub.StubService$P8" android:exported="false" android:process=":p8" />
+        <service android:name="com.multispace.engine.stub.StubService$P9" android:exported="false" android:process=":p9" />
+
+        <service
+            android:name="com.multispace.engine.stub.StubJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":p0" />
+
+        <!-- Static Stub ContentProvider Pool (:p0 .. :p9) -->
+        <provider android:name="com.multispace.engine.stub.StubProvider$P0" android:authorities="${applicationId}.stub.p0" android:exported="false" android:process=":p0" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P1" android:authorities="${applicationId}.stub.p1" android:exported="false" android:process=":p1" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P2" android:authorities="${applicationId}.stub.p2" android:exported="false" android:process=":p2" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P3" android:authorities="${applicationId}.stub.p3" android:exported="false" android:process=":p3" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P4" android:authorities="${applicationId}.stub.p4" android:exported="false" android:process=":p4" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P5" android:authorities="${applicationId}.stub.p5" android:exported="false" android:process=":p5" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P6" android:authorities="${applicationId}.stub.p6" android:exported="false" android:process=":p6" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P7" android:authorities="${applicationId}.stub.p7" android:exported="false" android:process=":p7" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P8" android:authorities="${applicationId}.stub.p8" android:exported="false" android:process=":p8" />
+        <provider android:name="com.multispace.engine.stub.StubProvider$P9" android:authorities="${applicationId}.stub.p9" android:exported="false" android:process=":p9" />
+    </application>
+</manifest>

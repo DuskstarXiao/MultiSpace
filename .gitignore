@@ -1,0 +1,33 @@
+# Android / Gradle build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+.gradle/
+build/
+*/build/
+.cxx/
+*/.cxx/
+captures/
+output.json
+
+# Embedded generated shell templates (rebuilt via :app:syncShellTemplates)
+app/src/main/assets/shell-*.apk
+
+# Local environment & secrets (NEVER commit)
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+google-services.json
+
+# IDE & OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.swp
+*.log
+build_*.txt
+err.txt
