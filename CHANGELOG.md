@@ -2,6 +2,14 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.3-alpha] - 2026-11-27
+
+### Fixed — Missing `<uses-library>` / `org.apache.http.legacy` (`ClassNotFoundException`) on Android 9–16
+- **Target Shared Library ClassLoader Chain (`TargetAppLoader`, `VirtualPackageParser`, `sandbox-shell`)**:
+  - Added `PackageManager.GET_SHARED_LIBRARY_FILES` when resolving target `ApplicationInfo` in `VirtualPackageParser`.
+  - Mounted all target `sharedLibraryFiles` / `sharedLibraryInfos` (including `/system/framework/org.apache.http.legacy.jar`, `androidx.window.extensions`, `android.test.base`, and OEM shared libraries) into a parent `PathClassLoader` ahead of target APK loading, matching AOSP `LoadedApk` classloader semantics.
+  - Declared optional `<uses-library>` entries (`org.apache.http.legacy`, `android.test.base`, `androidx.window.extensions`, `androidx.window.sidecar`, all `required="false"`) in `sandbox-shell/AndroidManifest.xml` for full Android 14–16 SELinux/linker visibility.
+
 ## [0.7.2-alpha] - 2026-11-27
 
 ### Fixed — Android 16 (API 36) `Activity.attach()` / `SettingsProvider` Crash

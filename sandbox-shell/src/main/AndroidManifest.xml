@@ -39,6 +39,12 @@
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
+        <!-- Optional Android framework shared libraries so cloned apps using legacy/window APIs resolve cleanly -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
+        <uses-library android:name="android.test.base" android:required="false" />
+        <uses-library android:name="androidx.window.extensions" android:required="false" />
+        <uses-library android:name="androidx.window.sidecar" android:required="false" />
+
         <!-- Metadata placeholders rewritten by BinaryAxmlRewriter during clone creation -->
         <meta-data android:name="ms.target_pkg" android:value="" />
         <meta-data android:name="ms.instance_id" android:value="" />

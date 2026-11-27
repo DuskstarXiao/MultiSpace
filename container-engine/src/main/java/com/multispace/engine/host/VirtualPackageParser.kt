@@ -53,9 +53,12 @@ class VirtualPackageParser(
         val libDir = envStore.targetLibDir(targetPkg)
         val dataDir = envStore.targetDataDir(targetPkg)
 
-        // Locate source APK(s) from either already copied sandbox or system installation
+        // Locate source APK(s) + sharedLibraryFiles (org.apache.http.legacy, androidx.window.extensions, OEM libs)
         val installedInfo: ApplicationInfo? = runCatching {
-            pm.getApplicationInfo(targetPkg, 0)
+            pm.getApplicationInfo(
+                targetPkg,
+                PackageManager.GET_META_DATA or PackageManager.GET_SHARED_LIBRARY_FILES
+            )
         }.getOrNull()
 
         val baseApkFile: File
@@ -180,6 +183,9 @@ class VirtualPackageParser(
             ai.deviceProtectedDataDir = dataDir.absolutePath
         }
         ai.uid = android.os.Process.myUid()
+        if ((ai.sharedLibraryFiles == null || ai.sharedLibraryFiles.isEmpty()) && installedInfo?.sharedLibraryFiles != null) {
+            ai.sharedLibraryFiles = installedInfo.sharedLibraryFiles
+        }
         pkgInfo.applicationInfo = ai
 
         // Normalize component applicationInfo references
@@ -306,7 +312,10 @@ class VirtualPackageParser(
         val base = runCatching { pm.getPackageInfo(targetPkg, PackageManager.GET_META_DATA) }.getOrNull()
             ?: return null
         runCatching {
-            val appInfoMeta = pm.getApplicationInfo(targetPkg, PackageManager.GET_META_DATA)
+            val appInfoMeta = pm.getApplicationInfo(
+                targetPkg,
+                PackageManager.GET_META_DATA or PackageManager.GET_SHARED_LIBRARY_FILES
+            )
             base.applicationInfo = appInfoMeta
         }
         runCatching { base.activities = pm.getPackageInfo(targetPkg, PackageManager.GET_ACTIVITIES).activities }

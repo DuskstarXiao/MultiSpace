@@ -85,21 +85,23 @@ public final class TargetAppLoader {
                 }
             }
 
-            // 2. Build a GENUINE PathClassLoader (never an anonymous subclass!) covering base.apk +
-            //    split_*.apk + nativeLib search paths so ART ClassLoaderContext, OAT/VDEX, and native
-            //    packers inspecting BaseDexClassLoader/DexPathList work without "Unsupported class loader".
+            // 2. Build a GENUINE PathClassLoader (never an anonymous subclass!) covering:
+            //    - Parent shared-library ClassLoader (targetAi.sharedLibraryFiles + org.apache.http.legacy +
+            //      androidx.window.extensions + OEM <uses-library> jars/APKs), matching AOSP LoadedApk!
+            //    - Target base.apk + split_*.apk + nativeLib search paths.
+            ApplicationInfo targetAi = prepared.getPackageInfo().applicationInfo;
+            ClassLoader parentCl = buildSharedLibrariesClassLoader(shellCtx, targetAi);
             String dexPath = String.join(File.pathSeparator, allApkPaths);
             final String libSearchPath = prepared.getNativeLibDir();
             PathClassLoader targetCl = new PathClassLoader(
                     dexPath,
                     libSearchPath,
-                    shellCtx.getClassLoader().getParent()
+                    parentCl
             );
             sTargetClassLoader = targetCl;
             Thread.currentThread().setContextClassLoader(targetCl);
 
             // 3. Build authentic OS-managed Resources (preserving Splits, SharedLibraries & OEM RRO overlays)
-            ApplicationInfo targetAi = prepared.getPackageInfo().applicationInfo;
             sTargetResources = createTargetResources(shellCtx, targetPkg, targetAi, allApkPaths);
 
             // 4. Construct & register LoadedApk in ActivityThread.mPackages
@@ -125,6 +127,78 @@ public final class TargetAppLoader {
             Log.e(TAG, "Failed to bind target app " + targetPkg, t);
             return false;
         }
+    }
+
+    /**
+     * Builds a parent PathClassLoader carrying all declared target shared libraries
+     * (e.g. org.apache.http.legacy.jar, androidx.window.extensions.jar, OEM shared libs)
+     * so target classes resolving Apache HTTP Client or optional system libraries never throw
+     * ClassNotFoundException on Android 9~16.
+     */
+    private static ClassLoader buildSharedLibrariesClassLoader(Context shellCtx, ApplicationInfo targetAi) {
+        ClassLoader bootParent = shellCtx.getClassLoader().getParent();
+        try {
+            java.util.LinkedHashSet<String> libPaths = new java.util.LinkedHashSet<>();
+            if (targetAi != null && targetAi.sharedLibraryFiles != null) {
+                for (String p : targetAi.sharedLibraryFiles) {
+                    if (p != null && !p.isEmpty() && new File(p).exists()) {
+                        libPaths.add(p);
+                    }
+                }
+            }
+            // Also inspect Android 10+ ApplicationInfo.sharedLibraryInfos -> SharedLibraryInfo.getAllCodePaths()
+            if (targetAi != null) {
+                Object infosObj = ReflectUtils.getFieldValue(targetAi, "sharedLibraryInfos");
+                if (infosObj instanceof List) {
+                    for (Object info : (List<?>) infosObj) {
+                        Object pathsObj = ReflectUtils.invoke(info, "getAllCodePaths", new Class<?>[0]);
+                        if (pathsObj instanceof List) {
+                            for (Object p : (List<?>) pathsObj) {
+                                if (p instanceof String && !((String) p).isEmpty() && new File((String) p).exists()) {
+                                    libPaths.add((String) p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Also include shell's own OS-resolved sharedLibraryFiles (exact /system or /system_ext paths
+            // for org.apache.http.legacy, androidx.window.extensions, android.test.base on Android 12~16)
+            try {
+                ApplicationInfo shellAi = shellCtx.getPackageManager().getApplicationInfo(
+                        shellCtx.getPackageName(),
+                        android.content.pm.PackageManager.GET_SHARED_LIBRARY_FILES
+                );
+                if (shellAi != null && shellAi.sharedLibraryFiles != null) {
+                    for (String p : shellAi.sharedLibraryFiles) {
+                        if (p != null && !p.isEmpty() && new File(p).exists()) {
+                            libPaths.add(p);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+            // Ensure Apache HTTP Legacy & common framework optional libraries are always reachable if present
+            String[] commonFrameworkLibs = new String[]{
+                    "/system/framework/org.apache.http.legacy.jar",
+                    "/system_ext/framework/org.apache.http.legacy.jar",
+                    "/system/framework/org.apache.http.legacy.boot.jar",
+                    "/system/framework/android.test.base.jar"
+            };
+            for (String p : commonFrameworkLibs) {
+                File f = new File(p);
+                if (f.isFile() && f.canRead()) {
+                    libPaths.add(p);
+                }
+            }
+            if (!libPaths.isEmpty()) {
+                String joined = String.join(File.pathSeparator, libPaths);
+                Log.i(TAG, "Mounted " + libPaths.size() + " shared library path(s) for target ClassLoader.");
+                return new PathClassLoader(joined, null, bootParent);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "buildSharedLibrariesClassLoader fallback", t);
+        }
+        return bootParent;
     }
 
     private static Resources createTargetResources(
