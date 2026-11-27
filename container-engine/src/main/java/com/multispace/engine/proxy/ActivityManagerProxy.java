@@ -390,7 +390,7 @@ public final class ActivityManagerProxy {
 
         private Object tryBuildLocalProviderHolder(String auth, VirtualCore core) {
             try {
-                ContentProvider localCp = TargetAppLoader.getProvider(auth);
+                ContentProvider localCp = TargetAppLoader.getOrInstallProviderByAuthority(auth);
                 if (localCp == null) return null;
                 ProviderInfo pi = core.getPackageParser().findProviderByAuthority(auth);
                 if (pi == null) return null;

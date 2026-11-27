@@ -42,6 +42,23 @@ class VirtualPackageParser(
     @Volatile
     private var prepared: PreparedTargetApp? = null
 
+    private val extraActivities = java.util.concurrent.ConcurrentHashMap<String, ActivityInfo>()
+    private val extraServices = java.util.concurrent.ConcurrentHashMap<String, ServiceInfo>()
+    private val extraReceivers = java.util.concurrent.ConcurrentHashMap<String, ActivityInfo>()
+    private val extraProviders = java.util.concurrent.ConcurrentHashMap<String, ProviderInfo>()
+    private val extraProvidersByAuth = java.util.concurrent.ConcurrentHashMap<String, ProviderInfo>()
+    private val inPmFallback = ThreadLocal<Boolean>()
+
+    private inline fun <T> withPmFallback(block: () -> T?): T? {
+        if (inPmFallback.get() == true) return null
+        inPmFallback.set(true)
+        return try {
+            block()
+        } finally {
+            inPmFallback.set(false)
+        }
+    }
+
     fun getPrepared(): PreparedTargetApp? = prepared
 
     @Suppress("DEPRECATION")
@@ -212,30 +229,101 @@ class VirtualPackageParser(
 
     fun findActivityInfo(className: String?): ActivityInfo? {
         if (className == null) return null
-        return prepared?.packageInfo?.activities?.firstOrNull {
+        extraActivities[className]?.let { return it }
+        val cached = prepared?.packageInfo?.activities?.firstOrNull {
             it.name == className || it.targetActivity == className
+        }
+        if (cached != null) return cached
+        // On-demand single-component Binder fallback for giant apps (2000+ Activities) where
+        // GET_ACTIVITIES exceeds Android's 1MB Binder TransactionTooLargeException limit.
+        val p = prepared ?: return null
+        return withPmFallback {
+            runCatching {
+                val ai = context.packageManager.getActivityInfo(
+                    android.content.ComponentName(p.targetPackage, className),
+                    PackageManager.GET_META_DATA
+                )
+                ai.applicationInfo = p.packageInfo.applicationInfo
+                extraActivities[className] = ai
+                ai
+            }.getOrNull()
         }
     }
 
     fun findServiceInfo(className: String?): ServiceInfo? {
         if (className == null) return null
-        return prepared?.packageInfo?.services?.firstOrNull { it.name == className }
+        extraServices[className]?.let { return it }
+        val cached = prepared?.packageInfo?.services?.firstOrNull { it.name == className }
+        if (cached != null) return cached
+        val p = prepared ?: return null
+        return withPmFallback {
+            runCatching {
+                val si = context.packageManager.getServiceInfo(
+                    android.content.ComponentName(p.targetPackage, className),
+                    0
+                )
+                si.applicationInfo = p.packageInfo.applicationInfo
+                extraServices[className] = si
+                si
+            }.getOrNull()
+        }
     }
 
     fun findReceiverInfo(className: String?): ActivityInfo? {
         if (className == null) return null
-        return prepared?.packageInfo?.receivers?.firstOrNull { it.name == className }
+        extraReceivers[className]?.let { return it }
+        val cached = prepared?.packageInfo?.receivers?.firstOrNull { it.name == className }
+        if (cached != null) return cached
+        val p = prepared ?: return null
+        return withPmFallback {
+            runCatching {
+                val ri = context.packageManager.getReceiverInfo(
+                    android.content.ComponentName(p.targetPackage, className),
+                    0
+                )
+                ri.applicationInfo = p.packageInfo.applicationInfo
+                extraReceivers[className] = ri
+                ri
+            }.getOrNull()
+        }
     }
 
     fun findProviderInfo(className: String?): ProviderInfo? {
         if (className == null) return null
-        return prepared?.packageInfo?.providers?.firstOrNull { it.name == className }
+        extraProviders[className]?.let { return it }
+        val cached = prepared?.packageInfo?.providers?.firstOrNull { it.name == className }
+        if (cached != null) return cached
+        val p = prepared ?: return null
+        return withPmFallback {
+            runCatching {
+                val pi = context.packageManager.getProviderInfo(
+                    android.content.ComponentName(p.targetPackage, className),
+                    PackageManager.GET_META_DATA
+                )
+                pi.applicationInfo = p.packageInfo.applicationInfo
+                extraProviders[className] = pi
+                pi
+            }.getOrNull()
+        }
     }
 
     fun findProviderByAuthority(authority: String?): ProviderInfo? {
         if (authority == null) return null
-        return prepared?.packageInfo?.providers?.firstOrNull { p ->
+        extraProvidersByAuth[authority]?.let { return it }
+        val cached = prepared?.packageInfo?.providers?.firstOrNull { p ->
             p.authority?.split(';')?.any { it == authority } == true
+        }
+        if (cached != null) return cached
+        val p = prepared ?: return null
+        return withPmFallback {
+            runCatching {
+                val resolved = context.packageManager.resolveContentProvider(authority, PackageManager.GET_META_DATA)
+                if (resolved != null && resolved.packageName == p.targetPackage) {
+                    resolved.applicationInfo = p.packageInfo.applicationInfo
+                    extraProvidersByAuth[authority] = resolved
+                    resolved
+                } else null
+            }.getOrNull()
         }
     }
 

@@ -32,7 +32,20 @@ public final class InstrumentationHook extends Instrumentation {
             Instrumentation orig = (Instrumentation) ReflectUtils.getFieldValue(at, "mInstrumentation");
             if (orig == null || orig instanceof InstrumentationHook) return;
 
-            ReflectUtils.setFieldValue(at, "mInstrumentation", new InstrumentationHook(orig));
+            InstrumentationHook hook = new InstrumentationHook(orig);
+            // Copy internal Instrumentation fields (especially mThread!) from the system Instrumentation
+            // so apps & DEX packers calling mInstrumentation.newApplication() / getFactory() do not hit
+            // "Uninitialized ActivityThread, disabling AppComponentFactory".
+            String[] fieldsToCopy = new String[]{
+                    "mThread", "mMessageQueue", "mInstrContext", "mAppContext", "mComponent", "mUiAutomation"
+            };
+            for (String fName : fieldsToCopy) {
+                Object val = ReflectUtils.getFieldValue(orig, fName);
+                if (val != null) {
+                    ReflectUtils.setFieldValue(hook, fName, val);
+                }
+            }
+            ReflectUtils.setFieldValue(at, "mInstrumentation", hook);
             Log.i(TAG, "InstrumentationHook installed.");
         } catch (Throwable t) {
             Log.e(TAG, "Failed to install InstrumentationHook", t);
@@ -198,19 +211,85 @@ public final class InstrumentationHook extends Instrumentation {
             ReflectUtils.setFieldValue(activity, "mApplication", targetApp);
         }
         Resources targetRes = TargetAppLoader.getTargetResources();
-        if (targetRes != null && activity.getResources() != targetRes) {
+        String targetPkg = core != null ? core.getTargetPackageName() : null;
+        int themeRes = resolveTargetThemeResource(activity, core);
+
+        boolean replacedResources = false;
+        if (targetRes != null && !resourcesBelongToTarget(activity.getResources(), targetPkg, themeRes)) {
             ReflectUtils.setFieldValue(activity, "mResources", targetRes);
             ReflectUtils.setFieldValue(activity.getBaseContext(), "mResources", targetRes);
-            // Reset lazily cached mTheme so AppCompat/Material themes resolve from target APK resources
-            ReflectUtils.setFieldValue(activity, "mTheme", null);
-            ReflectUtils.setFieldValue(activity.getBaseContext(), "mTheme", null);
-            Object actInfo = ReflectUtils.getFieldValue(activity, "mActivityInfo");
-            if (actInfo instanceof android.content.pm.ActivityInfo) {
-                int themeRes = ((android.content.pm.ActivityInfo) actInfo).getThemeResource();
-                if (themeRes != 0) {
-                    activity.setTheme(themeRes);
+            replacedResources = true;
+        }
+
+        // Ensure the authentic target Activity/Application theme (e.g. Theme.AppCompat.*) is actually applied.
+        // CRITICAL: ContextThemeWrapper.setTheme(resid) is a no-op if mThemeResource == resid, so whenever
+        // we replace mResources or re-apply themeRes we MUST clear BOTH mTheme AND mThemeResource first!
+        if (themeRes != 0) {
+            Object curThemeResObj = ReflectUtils.getFieldValue(activity, "mThemeResource");
+            int curThemeRes = curThemeResObj instanceof Integer ? (Integer) curThemeResObj : 0;
+            boolean needApply = replacedResources
+                    || curThemeRes == 0
+                    || isShellOrGenericPlatformTheme(curThemeRes)
+                    || (curThemeRes != themeRes && (themeRes >>> 24) == 0x7f);
+            if (needApply) {
+                ReflectUtils.setFieldValue(activity, "mTheme", null);
+                ReflectUtils.setFieldValue(activity, "mThemeResource", 0);
+                if (replacedResources) {
+                    ReflectUtils.setFieldValue(activity.getBaseContext(), "mTheme", null);
+                    ReflectUtils.setFieldValue(activity.getBaseContext(), "mThemeResource", 0);
+                }
+                activity.setTheme(themeRes);
+            }
+        }
+    }
+
+    private int resolveTargetThemeResource(Activity activity, VirtualCore core) {
+        int themeRes = 0;
+        Object actInfoObj = ReflectUtils.getFieldValue(activity, "mActivityInfo");
+        if (actInfoObj instanceof android.content.pm.ActivityInfo) {
+            themeRes = ((android.content.pm.ActivityInfo) actInfoObj).getThemeResource();
+        }
+        if ((themeRes == 0 || isShellOrGenericPlatformTheme(themeRes)) && core != null) {
+            android.content.pm.ActivityInfo parsed = core.getPackageParser().findActivityInfo(activity.getClass().getName());
+            if (parsed != null) {
+                int parsedTheme = parsed.getThemeResource();
+                if (parsedTheme != 0) {
+                    themeRes = parsedTheme;
+                    ReflectUtils.setFieldValue(activity, "mActivityInfo", parsed);
+                }
+            }
+            if (themeRes == 0 || isShellOrGenericPlatformTheme(themeRes)) {
+                com.multispace.engine.host.VirtualPackageParser.PreparedTargetApp prepared =
+                        core.getPackageParser().getPrepared();
+                if (prepared != null && prepared.getPackageInfo().applicationInfo != null) {
+                    int appTheme = prepared.getPackageInfo().applicationInfo.theme;
+                    if (appTheme != 0) themeRes = appTheme;
                 }
             }
         }
+        return themeRes;
+    }
+
+    private boolean resourcesBelongToTarget(Resources res, String targetPkg, int sampleTargetResId) {
+        if (res == null || targetPkg == null || targetPkg.isEmpty()) return false;
+        if (res == TargetAppLoader.getTargetResources()) return true;
+        if (sampleTargetResId != 0 && (sampleTargetResId >>> 24) == 0x7f) {
+            try {
+                String resPkg = res.getResourcePackageName(sampleTargetResId);
+                if (targetPkg.equals(resPkg)) return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        try {
+            // Check whether this Resources instance can resolve at least one target app identifier
+            if (res.getIdentifier("app_name", "string", targetPkg) != 0) return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private boolean isShellOrGenericPlatformTheme(int themeRes) {
+        return themeRes == android.R.style.Theme_DeviceDefault_Light_NoActionBar
+                || themeRes == android.R.style.Theme_Translucent_NoTitleBar;
     }
 }

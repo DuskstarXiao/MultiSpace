@@ -2,6 +2,20 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.4-alpha] - 2026-11-28
+
+### Fixed — `Theme.AppCompat` Crash, `Instrumentation.mThread`, Giant-App Activity Resolution & Lazy ContentProviders
+- **`Theme.AppCompat` & Activity Resource Preservation (`InstrumentationHook`, `TargetAppLoader`)**:
+  - Preserves an Activity's already-valid target `Resources` (avoiding clobbering per-Activity Display/Configuration or dynamic plugin resource loaders) instead of unconditionally replacing `mResources`.
+  - Clears BOTH `mTheme` AND `mThemeResource` before calling `activity.setTheme(themeRes)` so AOSP `ContextThemeWrapper.setTheme()` never skips `initializeTheme()` when `mThemeResource == resid`, and falls back to the authentic target Activity/Application theme whenever a shell default theme is detected.
+  - Populates `LoadedApk.mSharedLibraries` during target registration.
+- **On-Demand Single-Component `PackageManager` Fallback (`VirtualPackageParser`)**:
+  - Adds direct single-component Binder fallbacks (`pm.getActivityInfo`, `getServiceInfo`, `getReceiverInfo`, `getProviderInfo`, `resolveContentProvider`) whenever full-package `GET_ACTIVITIES` / `GET_PROVIDERS` queries exceed Android's 1MB Binder transaction limit on massive apps (2,000+ Activities).
+- **System `Instrumentation` Field Propagation (`InstrumentationHook`)**:
+  - Copies `mThread`, `mMessageQueue`, `mInstrContext`, `mAppContext`, and `mComponent` from the system `Instrumentation` into `InstrumentationHook`, fixing `Uninitialized ActivityThread, disabling AppComponentFactory` warnings when DEX packers invoke `mInstrumentation.newApplication()`.
+- **On-Demand Target `ContentProvider` Instantiation (`TargetAppLoader`, `ActivityManagerProxy`)**:
+  - Lazily instantiates and pre-registers target-owned `ContentProvider`s on first `getContentProvider` query (e.g., when a packer's `attachBaseContext()` queries an internal provider before `installLocalProviders()` finishes), eliminating cross-UID `Permission Denial` errors against the host target app.
+
 ## [0.7.3-alpha] - 2026-11-27
 
 ### Fixed — Missing `<uses-library>` / `org.apache.http.legacy` (`ClassNotFoundException`) on Android 9–16

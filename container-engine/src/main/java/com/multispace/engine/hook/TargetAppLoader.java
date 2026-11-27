@@ -62,6 +62,57 @@ public final class TargetAppLoader {
         return authority != null ? sProviders.get(authority) : null;
     }
 
+    /**
+     * Returns an already-installed target ContentProvider by authority, OR lazily instantiates
+     * and attaches it on demand (e.g., when a DEX packer's attachBaseContext() queries one of
+     * the target app's own ContentProviders like SensorsDataContentProvider before installLocalProviders()
+     * finishes, preventing fallback to the non-exported host target provider UID!).
+     */
+    public static ContentProvider getOrInstallProviderByAuthority(String authority) {
+        if (authority == null) return null;
+        ContentProvider existing = sProviders.get(authority);
+        if (existing != null) return existing;
+
+        VirtualCore core = VirtualCore.get();
+        ClassLoader cl = sTargetClassLoader;
+        if (core == null || cl == null) return null;
+
+        ProviderInfo pi = core.getPackageParser().findProviderByAuthority(authority);
+        if (pi == null || pi.name == null || pi.name.startsWith("androidx.profileinstaller.")) {
+            return null;
+        }
+        synchronized (sProviders) {
+            existing = sProviders.get(authority);
+            if (existing != null) return existing;
+            Context appCtx = sTargetApplication != null ? sTargetApplication : core.getHostContext();
+            try {
+                Class<?> pClass = cl.loadClass(pi.name);
+                ContentProvider cp = (ContentProvider) pClass.getDeclaredConstructor().newInstance();
+                // Pre-register BEFORE attachInfo so re-entrant queries during onCreate() resolve cleanly
+                if (pi.authority != null) {
+                    for (String auth : pi.authority.split(";")) {
+                        sProviders.put(auth, cp);
+                    }
+                } else {
+                    sProviders.put(authority, cp);
+                }
+                cp.attachInfo(appCtx, pi);
+                Log.i(TAG, "Lazily installed local target provider: " + pi.name + " (" + authority + ")");
+                return cp;
+            } catch (Throwable t) {
+                if (pi.authority != null) {
+                    for (String auth : pi.authority.split(";")) {
+                        sProviders.remove(auth);
+                    }
+                } else {
+                    sProviders.remove(authority);
+                }
+                Log.w(TAG, "Lazy provider install failed for " + pi.name + ": " + t.getMessage());
+                return null;
+            }
+        }
+    }
+
     public static synchronized boolean ensureTargetBound(String targetPkg) {
         if (sBound && sTargetClassLoader != null) return true;
         VirtualCore core = VirtualCore.get();
@@ -292,6 +343,9 @@ public final class TargetAppLoader {
                     ReflectUtils.setFieldValue(loadedApk, "mSplitAppDirs", ai.splitSourceDirs);
                     ReflectUtils.setFieldValue(loadedApk, "mSplitResDirs", ai.splitSourceDirs);
                 }
+                if (ai.sharedLibraryFiles != null) {
+                    ReflectUtils.setFieldValue(loadedApk, "mSharedLibraries", ai.sharedLibraryFiles);
+                }
 
                 Map<String, WeakReference<Object>> packages =
                         (Map<String, WeakReference<Object>>) ReflectUtils.getFieldValue(at, "mPackages");
@@ -443,13 +497,19 @@ public final class TargetAppLoader {
                 continue;
             }
             try {
+                // Skip if already lazily installed during packer attachBaseContext()
+                String firstAuth = pi.authority.split(";")[0];
+                if (sProviders.containsKey(firstAuth)) continue;
                 Class<?> pClass = cl.loadClass(pi.name);
                 ContentProvider cp = (ContentProvider) pClass.getDeclaredConstructor().newInstance();
-                cp.attachInfo(appCtx, pi);
                 for (String auth : pi.authority.split(";")) {
                     sProviders.put(auth, cp);
                 }
+                cp.attachInfo(appCtx, pi);
             } catch (Throwable t) {
+                for (String auth : pi.authority.split(";")) {
+                    sProviders.remove(auth);
+                }
                 Log.w(TAG, "Skipped provider " + pi.name + ": " + t.getMessage());
             }
         }
