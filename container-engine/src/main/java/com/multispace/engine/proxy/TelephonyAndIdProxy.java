@@ -35,6 +35,11 @@ public final class TelephonyAndIdProxy {
                 "android.os.IDeviceIdentifiersPolicyService$Stub",
                 raw -> (proxy, method, args) -> handleIdentifiers(raw, method, args)
         );
+        ServiceManagerHook.hookService(
+                "telephony.registry",
+                "com.android.internal.telephony.ITelephonyRegistry$Stub",
+                raw -> (proxy, method, args) -> handleTelephonyRegistry(raw, method, args)
+        );
         // Clear any statically cached ITelephony/IPhoneSubInfo handles so TelephonyManager picks up our proxy
         try {
             Class<?> tmClass = Class.forName("android.telephony.TelephonyManager");
@@ -67,10 +72,27 @@ public final class TelephonyAndIdProxy {
         if (core == null) return invokeRaw(raw, method, args);
         sanitizeCallingPkg(args, core);
 
-        DeviceProfile dev = core.getEnvStore().loadConfig().getDevice();
-        if (!dev.getEnabled()) return invokeRaw(raw, method, args);
-
+        com.multispace.protocol.CloneConfig cfg = core.getEnvStore().loadConfig();
         String name = method.getName();
+
+        // CRITICAL: When virtual location is active, shield real 4G/5G Cell Tower IDs so hybrid
+        // location SDKs cannot triangulate the user's real physical location!
+        if (cfg.getLocation().getEnabled()) {
+            if ("getAllCellInfo".equals(name) || "getAllCellInfoUsingSubId".equals(name)
+                    || "getNeighboringCellInfo".equals(name)) {
+                return java.util.Collections.emptyList();
+            }
+            if ("getCellLocation".equals(name) || "getCellLocationForCaller".equals(name)) {
+                return null;
+            }
+            if ("requestCellInfoUpdate".equals(name) || "requestCellInfoUpdateWithWorkSource".equals(name)) {
+                deliverEmptyCellInfoCallback(args);
+                return null;
+            }
+        }
+
+        DeviceProfile dev = cfg.getDevice();
+        if (!dev.getEnabled()) return invokeRaw(raw, method, args);
         if ((name.equals("getDeviceId") || name.equals("getDeviceIdWithFeature")
                 || name.equals("getImei") || name.equals("getImeiForSlot")
                 || name.equals("getImeiForSubscriber") || name.equals("getDeviceIdForPhone"))
@@ -106,6 +128,56 @@ public final class TelephonyAndIdProxy {
             }
         }
         return invokeRaw(raw, method, args);
+    }
+
+    private static Object handleTelephonyRegistry(Object raw, Method method, Object[] args) throws Throwable {
+        VirtualCore core = VirtualCore.get();
+        if (core == null) return invokeRaw(raw, method, args);
+        sanitizeCallingPkg(args, core);
+
+        if (core.getEnvStore().loadConfig().getLocation().getEnabled() && args != null) {
+            String name = method.getName();
+            if (name.startsWith("listen")) {
+                // Strip LISTEN_CELL_LOCATION (0x10) and LISTEN_CELL_INFO (0x400) bitmask flags
+                // and remove int[] events 5 (EVENT_CELL_LOCATION_CHANGED) / 11 (EVENT_CELL_INFO_CHANGED)
+                for (int i = 0; i < args.length; i++) {
+                    if (args[i] instanceof Integer) {
+                        int val = (Integer) args[i];
+                        if ((val & (0x10 | 0x400)) != 0) {
+                            args[i] = val & ~(0x10 | 0x400);
+                        }
+                    } else if (args[i] instanceof int[]) {
+                        int[] events = (int[]) args[i];
+                        java.util.List<Integer> filtered = new java.util.ArrayList<>(events.length);
+                        for (int ev : events) {
+                            if (ev != 5 && ev != 11) filtered.add(ev);
+                        }
+                        int[] out = new int[filtered.size()];
+                        for (int j = 0; j < filtered.size(); j++) out[j] = filtered.get(j);
+                        args[i] = out;
+                    }
+                }
+            }
+        }
+        return invokeRaw(raw, method, args);
+    }
+
+    private static void deliverEmptyCellInfoCallback(Object[] args) {
+        if (args == null) return;
+        for (Object arg : args) {
+            if (arg == null) continue;
+            if (arg.getClass().getName().contains("CellInfoCallback")) {
+                try {
+                    com.multispace.engine.compat.ReflectUtils.invoke(
+                            arg,
+                            "onCellInfo",
+                            new Class<?>[]{java.util.List.class},
+                            java.util.Collections.emptyList()
+                    );
+                } catch (Throwable ignored) {}
+                return;
+            }
+        }
     }
 
     private static int extractSlotIndex(Object[] args) {

@@ -2,6 +2,17 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.7.6-alpha] - 2026-11-28
+
+### Fixed — Real-Device Hybrid Location SDK Override (Cell Tower, Wi-Fi BSSID, GNSS/NMEA & Cross-Process Hot Reload)
+- **Automatic Cell Tower & Wi-Fi BSSID Shielding While Virtual Location Is Active (`TelephonyAndIdProxy`, `WifiAndDeviceProxy`)**:
+  - Shields `ITelephony.getAllCellInfo`, `getAllCellInfoUsingSubId`, `getNeighboringCellInfo`, `getCellLocation`, `requestCellInfoUpdate`, and strips `ITelephonyRegistry` cell listeners (`LISTEN_CELL_INFO` / `LISTEN_CELL_LOCATION`) whenever virtual location is enabled, stopping hybrid location SDKs from triangulating real 4G/5G towers.
+  - Automatically shields `IWifiManager.getScanResults()` and masks connected `WifiInfo.mBSSID` whenever virtual location is enabled (even without toggling Wi-Fi Protect separately), preventing nearby Wi-Fi router BSSID databases from overriding virtual GPS.
+- **Full Android 12–16 GNSS / NMEA / Satellite Fidelity (`LocationManagerProxy`)**:
+  - Intercepts `registerGnssNmeaCallback` / `addNmeaListener` (synthesizing matching `$GPGGA` NMEA sentences), blocks raw hardware `registerGnssMeasurementsCallback` / `registerGnssStatusCallback` / `registerLocationPendingIntent` leaks, attaches realistic `satellites=12` / `meanCn0` extras to virtual `Location` fixes, extracts providers from `LocationRequest`, and patches pre-cached `LocationManager.mService`.
+- **Instant Cross-Process Config Hot-Reload (`VirtualEnvStore`)**:
+  - Checks `instance_profile.json` `lastModified()` across sandbox child processes (`:p0..:p9`) every 400ms so location changes pushed via `ShellBridgeProvider` take effect immediately even if OEM background policies delay cross-process broadcasts.
+
 ## [0.7.5-alpha] - 2026-11-28
 
 ### Fixed — In-App Click & Navigation Crashes (`IContentService`, Deep-Links, `JobInfo`, Component State)

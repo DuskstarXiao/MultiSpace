@@ -68,7 +68,6 @@ public final class SystemServicesSanitizerProxy {
             {"crossprofileapps", "android.content.pm.ICrossProfileApps$Stub"},
             {"virtualdevice", "android.companion.virtual.IVirtualDeviceManager$Stub"},
             {"isub", "com.android.internal.telephony.ISub$Stub"},
-            {"telephony.registry", "com.android.internal.telephony.ITelephonyRegistry$Stub"},
             {"security", "miui.security.ISecurityManager$Stub"}
     };
 

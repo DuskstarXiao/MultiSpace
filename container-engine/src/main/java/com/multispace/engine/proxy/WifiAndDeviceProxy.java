@@ -120,7 +120,9 @@ public final class WifiAndDeviceProxy {
         CloneConfig cfg = core.getEnvStore().loadConfig();
         WifiProfile wifi = cfg.getWifi();
         DeviceProfile dev = cfg.getDevice();
-        if (!wifi.getEnabled() && !wifi.getProtectRealWifi()) {
+        boolean locMockActive = cfg.getLocation().getEnabled();
+        boolean shieldRealWifi = wifi.getEnabled() || wifi.getProtectRealWifi() || locMockActive;
+        if (!shieldRealWifi) {
             return invokeRaw(raw, method, args);
         }
 
@@ -128,22 +130,36 @@ public final class WifiAndDeviceProxy {
         if ("getConnectionInfo".equals(name)) {
             Object info = invokeRaw(raw, method, args);
             if (info instanceof WifiInfo) {
-                patchWifiInfo((WifiInfo) info, wifi, dev);
+                if (wifi.getEnabled() || wifi.getProtectRealWifi()) {
+                    patchWifiInfo((WifiInfo) info, wifi, dev);
+                } else {
+                    // Virtual location is active: mask real router BSSID so Wi-Fi geolocation cannot override GPS!
+                    maskBssidOnly((WifiInfo) info);
+                }
                 return info;
             }
         } else if ("getDhcpInfo".equals(name)) {
-            Object rawDhcp = invokeRaw(raw, method, args);
-            DhcpInfo dhcp = (rawDhcp instanceof DhcpInfo) ? (DhcpInfo) rawDhcp : new DhcpInfo();
-            patchDhcpInfo(dhcp, wifi);
-            return dhcp;
+            if (wifi.getEnabled()) {
+                Object rawDhcp = invokeRaw(raw, method, args);
+                DhcpInfo dhcp = (rawDhcp instanceof DhcpInfo) ? (DhcpInfo) rawDhcp : new DhcpInfo();
+                patchDhcpInfo(dhcp, wifi);
+                return dhcp;
+            }
         } else if ("getScanResults".equals(name)) {
-            return buildVirtualScanResults(wifi);
+            // Return empty list when hiding real Wi-Fi for virtual location (no real router BSSIDs leaked!),
+            // or synthetic non-geolocated locally-administered BSSIDs when custom Wi-Fi profile is enabled.
+            if (wifi.getEnabled()) {
+                return buildVirtualScanResults(wifi);
+            }
+            return Collections.emptyList();
         } else if ("getConfiguredNetworks".equals(name) || "getPrivilegedConfiguredNetworks".equals(name)) {
-            if (wifi.getProtectRealWifi()) {
+            if (wifi.getProtectRealWifi() || locMockActive) {
                 return buildEmptyListForReturnType(method.getReturnType());
             }
         } else if ("getWifiEnabledState".equals(name)) {
-            return android.net.wifi.WifiManager.WIFI_STATE_ENABLED;
+            if (wifi.getEnabled()) {
+                return android.net.wifi.WifiManager.WIFI_STATE_ENABLED;
+            }
         }
         return invokeRaw(raw, method, args);
     }
@@ -228,6 +244,14 @@ public final class WifiAndDeviceProxy {
             Log.w(TAG, "buildSingleScanResult fallback", t);
             return null;
         }
+    }
+
+    private static void maskBssidOnly(WifiInfo info) {
+        try {
+            String synthBssid = "02:00:00:00:00:00";
+            ReflectUtils.setFieldValue(info, "mBSSID", synthBssid);
+            ReflectUtils.invoke(info, "setBSSID", new Class<?>[]{String.class}, synthBssid);
+        } catch (Throwable ignored) {}
     }
 
     private static void patchWifiInfo(WifiInfo info, WifiProfile profile, DeviceProfile dev) {

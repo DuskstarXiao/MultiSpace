@@ -27,6 +27,12 @@ class VirtualEnvStore(private val context: Context) {
     @Volatile
     private var cachedConfig: CloneConfig? = null
 
+    @Volatile
+    private var cachedConfigMtime: Long = -1L
+
+    @Volatile
+    private var lastStatCheckMs: Long = 0L
+
     fun virtualRoot(targetPkg: String): File =
         File(rootDir, "virtual/$targetPkg").apply { mkdirs() }
 
@@ -55,17 +61,36 @@ class VirtualEnvStore(private val context: Context) {
 
     @JvmOverloads
     fun loadConfig(fallback: CloneConfig? = null): CloneConfig {
-        cachedConfig?.let { return it }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val cached = cachedConfig
+        if (cached != null) {
+            // Re-check config file mtime across processes (:p0..:p9) every 400ms so hot location/device
+            // updates written by ShellBridgeProvider in the main process take effect immediately even if
+            // OEM background policies delay or drop cross-process broadcasts.
+            if (now - lastStatCheckMs < 400L) {
+                return cached
+            }
+            lastStatCheckMs = now
+            val currentMtime = if (configFile.isFile) configFile.lastModified() else -1L
+            if (currentMtime == cachedConfigMtime) {
+                return cached
+            }
+        }
+        val mtime = if (configFile.isFile) configFile.lastModified() else -1L
         val loaded = if (configFile.isFile) {
             runCatching { CloneConfig.fromJson(configFile.readText(Charsets.UTF_8)) }.getOrNull()
         } else null
         val effective = loaded ?: fallback ?: CloneConfig(clonePackage = context.packageName)
         cachedConfig = effective
+        cachedConfigMtime = mtime
+        lastStatCheckMs = now
         return effective
     }
 
     fun reloadFromDisk(): CloneConfig {
         cachedConfig = null
+        cachedConfigMtime = -1L
+        lastStatCheckMs = 0L
         return loadConfig()
     }
 
@@ -84,6 +109,8 @@ class VirtualEnvStore(private val context: Context) {
             tmpFile.delete()
         }
         cachedConfig = updated
+        cachedConfigMtime = if (configFile.isFile) configFile.lastModified() else System.currentTimeMillis()
+        lastStatCheckMs = android.os.SystemClock.elapsedRealtime()
     }
 
     fun computeDataSizeBytes(targetPkg: String): Long {

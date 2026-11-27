@@ -33,6 +33,8 @@ public final class LocationManagerProxy {
             Executors.newSingleThreadScheduledExecutor();
     private static final Map<Object, ScheduledFuture<?>> ACTIVE_LISTENERS =
             new ConcurrentHashMap<>();
+    private static final Map<Object, ScheduledFuture<?>> ACTIVE_NMEA =
+            new ConcurrentHashMap<>();
 
     private LocationManagerProxy() {}
 
@@ -42,6 +44,27 @@ public final class LocationManagerProxy {
                 "android.location.ILocationManager$Stub",
                 raw -> (proxy, method, args) -> handle(raw, method, args)
         );
+        // Also wrap mService on hostContext's cached LocationManager instance if already constructed
+        try {
+            VirtualCore core = VirtualCore.get();
+            if (core != null) {
+                Object lm = core.getHostContext().getSystemService(Context.LOCATION_SERVICE);
+                if (lm != null) {
+                    Object rawSvc = ReflectUtils.getFieldValue(lm, "mService");
+                    if (rawSvc != null && !java.lang.reflect.Proxy.isProxyClass(rawSvc.getClass())) {
+                        Class<?>[] ifaces = rawSvc.getClass().getInterfaces();
+                        if (ifaces.length > 0) {
+                            Object proxySvc = java.lang.reflect.Proxy.newProxyInstance(
+                                    rawSvc.getClass().getClassLoader(),
+                                    ifaces,
+                                    (p, m, a) -> handle(rawSvc, m, a)
+                            );
+                            ReflectUtils.setFieldValue(lm, "mService", proxySvc);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static Object invokeRaw(Object raw, Method method, Object[] args) throws Throwable {
@@ -105,15 +128,68 @@ public final class LocationManagerProxy {
                 break;
             }
 
+            case "registerLocationPendingIntent":
+                // Prevent real hardware PendingIntent location updates from leaking real coordinates
+                return null;
+
+            case "flush":
+                // Acknowledge Android 12+ flush() without invoking real hardware GNSS
+                return null;
+
+            case "registerGnssNmeaCallback":
+            case "addNmeaListener": {
+                Object nmeaCb = findGnssCallbackArg(args, "Nmea");
+                if (nmeaCb != null) {
+                    scheduleSyntheticNmea(nmeaCb, core);
+                }
+                return method.getReturnType() == boolean.class ? true : null;
+            }
+
+            case "unregisterGnssNmeaCallback":
+            case "removeNmeaListener": {
+                Object nmeaCb = findGnssCallbackArg(args, "Nmea");
+                if (nmeaCb != null) {
+                    ScheduledFuture<?> prev = ACTIVE_NMEA.remove(nmeaCb);
+                    if (prev != null) prev.cancel(false);
+                }
+                return null;
+            }
+
+            case "registerGnssStatusCallback":
+            case "addGpsStatusListener":
+            case "registerGnssMeasurementsCallback":
+            case "addGnssMeasurementsListener":
+            case "registerGnssNavigationMessageCallback":
+            case "registerGnssAntennaInfoCallback":
+                // Block raw hardware GNSS measurements & real satellite status so hybrid SDKs
+                // cannot recompute real coordinates from raw pseudoranges
+                return method.getReturnType() == boolean.class ? true : null;
+
+            case "unregisterGnssStatusCallback":
+            case "removeGpsStatusListener":
+            case "unregisterGnssMeasurementsCallback":
+            case "removeGnssMeasurementsListener":
+            case "unregisterGnssNavigationMessageCallback":
+            case "unregisterGnssAntennaInfoCallback":
+                return null;
+
             case "getProviders":
             case "getAllProviders":
-                return Arrays.asList(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused");
+                return Arrays.asList(
+                        LocationManager.GPS_PROVIDER,
+                        LocationManager.NETWORK_PROVIDER,
+                        "fused",
+                        LocationManager.PASSIVE_PROVIDER
+                );
 
             case "getBestProvider":
                 return LocationManager.GPS_PROVIDER;
 
             case "isProviderEnabledForUser":
             case "isProviderEnabled":
+            case "hasProvider":
+            case "isLocationEnabled":
+            case "isLocationEnabledForUser":
                 return true;
 
             default:
@@ -135,8 +211,73 @@ public final class LocationManagerProxy {
                     }
                 }
             }
+            for (Object arg : args) {
+                if (arg != null && arg.getClass().getName().contains("LocationRequest")) {
+                    Object p = ReflectUtils.invoke(arg, "getProvider", new Class<?>[0]);
+                    if (p instanceof String && !((String) p).isEmpty()) {
+                        return (String) p;
+                    }
+                }
+            }
         }
         return LocationManager.GPS_PROVIDER;
+    }
+
+    private static Object findGnssCallbackArg(Object[] args, String hint) {
+        if (args == null) return null;
+        for (Object arg : args) {
+            if (arg == null) continue;
+            String cn = arg.getClass().getName();
+            if (cn.contains(hint) || cn.contains("Gnss")) {
+                return arg;
+            }
+        }
+        return null;
+    }
+
+    private static void scheduleSyntheticNmea(Object callback, VirtualCore core) {
+        ScheduledFuture<?> existing = ACTIVE_NMEA.remove(callback);
+        if (existing != null) existing.cancel(false);
+
+        ScheduledFuture<?> future = SCHEDULER.scheduleAtFixedRate(() -> {
+            try {
+                LocationProfile latest = core.getEnvStore().loadConfig().getLocation();
+                if (!latest.getEnabled()) return;
+                long ts = System.currentTimeMillis();
+                String gga = buildGpgga(latest.getLatWgs84(), latest.getLngWgs84(), latest.getAltitude(), ts);
+                Method m = ReflectUtils.findMethod(callback.getClass(), "onNmeaReceived", long.class, String.class);
+                if (m != null) {
+                    m.invoke(callback, ts, gga);
+                }
+            } catch (Throwable t) {
+                ScheduledFuture<?> self = ACTIVE_NMEA.remove(callback);
+                if (self != null) self.cancel(false);
+            }
+        }, 120, 1000, TimeUnit.MILLISECONDS);
+        ACTIVE_NMEA.put(callback, future);
+    }
+
+    private static String buildGpgga(double lat, double lng, double alt, long timeMs) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        cal.setTimeInMillis(timeMs);
+        String utc = String.format(java.util.Locale.US, "%02d%02d%02d.00",
+                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                cal.get(java.util.Calendar.MINUTE),
+                cal.get(java.util.Calendar.SECOND));
+        String ns = lat >= 0 ? "N" : "S";
+        String ew = lng >= 0 ? "E" : "W";
+        double absLat = Math.abs(lat);
+        double absLng = Math.abs(lng);
+        int latDeg = (int) absLat;
+        double latMin = (absLat - latDeg) * 60.0;
+        int lngDeg = (int) absLng;
+        double lngMin = (absLng - lngDeg) * 60.0;
+        String body = String.format(java.util.Locale.US,
+                "GPGGA,%s,%02d%07.4f,%s,%03d%07.4f,%s,1,12,0.8,%.1f,M,0.0,M,,",
+                utc, latDeg, latMin, ns, lngDeg, lngMin, ew, alt);
+        int csum = 0;
+        for (int i = 0; i < body.length(); i++) csum ^= body.charAt(i);
+        return String.format(java.util.Locale.US, "$%s*%02X\r\n", body, csum);
     }
 
     public static Location buildVirtualLocation(LocationProfile profile, String provider) {
@@ -158,6 +299,12 @@ public final class LocationManagerProxy {
             loc.setSpeedAccuracyMetersPerSecond(0.4f + ThreadLocalRandom.current().nextFloat() * 0.4f);
             loc.setBearingAccuracyDegrees(4.0f + ThreadLocalRandom.current().nextFloat() * 6.0f);
         }
+        // Populate realistic GNSS satellite extras so Chinese hybrid location SDKs trust the GPS fix
+        android.os.Bundle extras = new android.os.Bundle();
+        extras.putInt("satellites", 12);
+        extras.putInt("satellitesInFix", 12);
+        extras.putFloat("meanCn0", 32.5f);
+        loc.setExtras(extras);
         // Mark as standard provider fix inside this sandbox
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ReflectUtils.invoke(loc, "setMock", new Class<?>[]{boolean.class}, false);
@@ -215,7 +362,7 @@ public final class LocationManagerProxy {
                 ScheduledFuture<?> self = ACTIVE_LISTENERS.remove(listener);
                 if (self != null) self.cancel(false);
             }
-        }, 150, 1000, TimeUnit.MILLISECONDS);
+        }, 40, 1000, TimeUnit.MILLISECONDS);
         ACTIVE_LISTENERS.put(listener, future);
     }
 
