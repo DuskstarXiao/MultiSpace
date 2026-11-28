@@ -203,6 +203,7 @@ class VirtualCore private constructor(
     fun syncConfig(config: CloneConfig) {
         envStore.saveConfig(config)
         WifiAndDeviceProxy.applyDeviceProfile(config)
+        LocationManagerProxy.onConfigReloaded(this)
         val notify = Intent(HostBridgeContract.ACTION_CONFIG_UPDATED).apply {
             setPackage(shellPackageName)
         }
@@ -256,6 +257,7 @@ class VirtualCore private constructor(
             override fun onReceive(context: Context?, intent: Intent?) {
                 val latest = envStore.reloadFromDisk()
                 WifiAndDeviceProxy.applyDeviceProfile(latest)
+                LocationManagerProxy.onConfigReloaded(this@VirtualCore)
                 configureIoRules()
                 Log.i(TAG, "Hot-reloaded clone config in process ${android.os.Process.myPid()}")
             }

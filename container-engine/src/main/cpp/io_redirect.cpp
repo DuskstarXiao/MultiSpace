@@ -273,6 +273,143 @@ int proxy_execve(const char* filename, char* const argv[], char* const envp[]) {
     return BYTEHOOK_CALL_PREV(proxy_execve, actual, argv, envp);
 }
 
+int proxy_chmod(const char* pathname, mode_t mode) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_chmod, actual, mode);
+}
+
+int proxy_fchmodat(int dirfd, const char* pathname, mode_t mode, int flags) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_fchmodat, dirfd, actual, mode, flags);
+}
+
+int proxy_chown(const char* pathname, uid_t owner, gid_t group) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_chown, actual, owner, group);
+}
+
+int proxy_lchown(const char* pathname, uid_t owner, gid_t group) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_lchown, actual, owner, group);
+}
+
+int proxy_fchownat(int dirfd, const char* pathname, uid_t owner, gid_t group, int flags) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_fchownat, dirfd, actual, owner, group, flags);
+}
+
+int proxy_truncate(const char* pathname, off_t length) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_truncate, actual, length);
+}
+
+int proxy_truncate64(const char* pathname, int64_t length) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_truncate64, actual, length);
+}
+
+int proxy_statfs(const char* pathname, void* buf) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_statfs, actual, buf);
+}
+
+int proxy_statfs64(const char* pathname, void* buf) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_statfs64, actual, buf);
+}
+
+int proxy_statvfs(const char* pathname, void* buf) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_statvfs, actual, buf);
+}
+
+int proxy_statvfs64(const char* pathname, void* buf) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_statvfs64, actual, buf);
+}
+
+int proxy_symlink(const char* target, const char* linkpath) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mTarget, mLink;
+    const char* aTarget = PathMapper::instance().redirect(target, mTarget);
+    const char* aLink = PathMapper::instance().redirect(linkpath, mLink);
+    return BYTEHOOK_CALL_PREV(proxy_symlink, aTarget, aLink);
+}
+
+int proxy_symlinkat(const char* target, int newdirfd, const char* linkpath) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mTarget, mLink;
+    const char* aTarget = PathMapper::instance().redirect(target, mTarget);
+    const char* aLink = PathMapper::instance().redirect(linkpath, mLink);
+    return BYTEHOOK_CALL_PREV(proxy_symlinkat, aTarget, newdirfd, aLink);
+}
+
+int proxy_link(const char* oldpath, const char* newpath) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mOld, mNew;
+    const char* aOld = PathMapper::instance().redirect(oldpath, mOld);
+    const char* aNew = PathMapper::instance().redirect(newpath, mNew);
+    return BYTEHOOK_CALL_PREV(proxy_link, aOld, aNew);
+}
+
+int proxy_linkat(int olddirfd, const char* oldpath, int newdirfd, const char* newpath, int flags) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mOld, mNew;
+    const char* aOld = PathMapper::instance().redirect(oldpath, mOld);
+    const char* aNew = PathMapper::instance().redirect(newpath, mNew);
+    return BYTEHOOK_CALL_PREV(proxy_linkat, olddirfd, aOld, newdirfd, aNew, flags);
+}
+
+int proxy_creat(const char* pathname, mode_t mode) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_creat, actual, mode);
+}
+
+int proxy_creat64(const char* pathname, mode_t mode) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_creat64, actual, mode);
+}
+
+FILE* proxy_freopen(const char* pathname, const char* mode, FILE* stream) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_freopen, actual, mode, stream);
+}
+
+FILE* proxy_freopen64(const char* pathname, const char* mode, FILE* stream) {
+    BYTEHOOK_STACK_SCOPE();
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    return BYTEHOOK_CALL_PREV(proxy_freopen64, actual, mode, stream);
+}
+
 void hookSym(const char* sym, void* fn) {
     bytehook_hook_all(nullptr, sym, fn, nullptr, nullptr);
 }
@@ -291,12 +428,20 @@ void installIoRedirectHooks() {
     hookSym("__openat_2", reinterpret_cast<void*>(proxy_openat_2));
     hookSym("fopen", reinterpret_cast<void*>(proxy_fopen));
     hookSym("fopen64", reinterpret_cast<void*>(proxy_fopen64));
+    hookSym("freopen", reinterpret_cast<void*>(proxy_freopen));
+    hookSym("freopen64", reinterpret_cast<void*>(proxy_freopen64));
+    hookSym("creat", reinterpret_cast<void*>(proxy_creat));
+    hookSym("creat64", reinterpret_cast<void*>(proxy_creat64));
     hookSym("stat", reinterpret_cast<void*>(proxy_stat));
     hookSym("lstat", reinterpret_cast<void*>(proxy_lstat));
     hookSym("fstatat", reinterpret_cast<void*>(proxy_fstatat));
     hookSym("stat64", reinterpret_cast<void*>(proxy_stat64));
     hookSym("lstat64", reinterpret_cast<void*>(proxy_lstat64));
     hookSym("fstatat64", reinterpret_cast<void*>(proxy_fstatat64));
+    hookSym("statfs", reinterpret_cast<void*>(proxy_statfs));
+    hookSym("statfs64", reinterpret_cast<void*>(proxy_statfs64));
+    hookSym("statvfs", reinterpret_cast<void*>(proxy_statvfs));
+    hookSym("statvfs64", reinterpret_cast<void*>(proxy_statvfs64));
     hookSym("realpath", reinterpret_cast<void*>(proxy_realpath));
     hookSym("access", reinterpret_cast<void*>(proxy_access));
     hookSym("faccessat", reinterpret_cast<void*>(proxy_faccessat));
@@ -309,11 +454,22 @@ void installIoRedirectHooks() {
     hookSym("renameat", reinterpret_cast<void*>(proxy_renameat));
     hookSym("readlink", reinterpret_cast<void*>(proxy_readlink));
     hookSym("readlinkat", reinterpret_cast<void*>(proxy_readlinkat));
+    hookSym("symlink", reinterpret_cast<void*>(proxy_symlink));
+    hookSym("symlinkat", reinterpret_cast<void*>(proxy_symlinkat));
+    hookSym("link", reinterpret_cast<void*>(proxy_link));
+    hookSym("linkat", reinterpret_cast<void*>(proxy_linkat));
+    hookSym("chmod", reinterpret_cast<void*>(proxy_chmod));
+    hookSym("fchmodat", reinterpret_cast<void*>(proxy_fchmodat));
+    hookSym("chown", reinterpret_cast<void*>(proxy_chown));
+    hookSym("lchown", reinterpret_cast<void*>(proxy_lchown));
+    hookSym("fchownat", reinterpret_cast<void*>(proxy_fchownat));
+    hookSym("truncate", reinterpret_cast<void*>(proxy_truncate));
+    hookSym("truncate64", reinterpret_cast<void*>(proxy_truncate64));
     hookSym("chdir", reinterpret_cast<void*>(proxy_chdir));
     hookSym("opendir", reinterpret_cast<void*>(proxy_opendir));
     hookSym("execve", reinterpret_cast<void*>(proxy_execve));
 
-    LOGI("ByteHook IO redirection hooks installed.");
+    LOGI("ByteHook IO redirection hooks installed (48 POSIX syscalls).");
 }
 
 } // namespace multispace

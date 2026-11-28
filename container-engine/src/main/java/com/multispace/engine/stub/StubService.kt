@@ -18,34 +18,60 @@ open class StubService : Service() {
 
     companion object {
         private const val TAG = "MS_StubService"
+        const val ACTION_STOP_VIRTUAL_SERVICE = "com.multispace.action.STOP_VIRTUAL_SERVICE"
     }
 
     private val runningServices = ConcurrentHashMap<String, Service>()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.setExtrasClassLoader(StubService::class.java.classLoader)
+        if (intent?.action == ACTION_STOP_VIRTUAL_SERVICE) {
+            val svcClassName = intent.getStringExtra("ms.stub.target_service")
+            if (svcClassName != null) {
+                runningServices.remove(svcClassName)?.let { svc ->
+                    runCatching { svc.onDestroy() }
+                    Log.i(TAG, "Stopped virtual service: $svcClassName")
+                }
+            }
+            if (runningServices.isEmpty()) {
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
         val svc = resolveOrCreateTargetService(intent) ?: return START_NOT_STICKY
-        val targetIntent = intent?.getParcelableExtra<Intent>(VirtualProcessManager.EXTRA_TARGET_INTENT) ?: intent
+        val targetIntent = extractTargetIntent(intent)
         return runCatching { svc.onStartCommand(targetIntent, flags, startId) }.getOrDefault(START_NOT_STICKY)
     }
 
     override fun onBind(intent: Intent?): IBinder? {
+        intent?.setExtrasClassLoader(StubService::class.java.classLoader)
         val svc = resolveOrCreateTargetService(intent) ?: return null
-        val targetIntent = intent?.getParcelableExtra<Intent>(VirtualProcessManager.EXTRA_TARGET_INTENT) ?: intent
+        val targetIntent = extractTargetIntent(intent)
         return runCatching { svc.onBind(targetIntent) }.getOrNull()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        intent?.setExtrasClassLoader(StubService::class.java.classLoader)
         val svcClassName = intent?.getStringExtra("ms.stub.target_service") ?: return super.onUnbind(intent)
         val svc = runningServices[svcClassName] ?: return super.onUnbind(intent)
-        val targetIntent = intent.getParcelableExtra<Intent>(VirtualProcessManager.EXTRA_TARGET_INTENT) ?: intent
+        val targetIntent = extractTargetIntent(intent)
         return runCatching { svc.onUnbind(targetIntent) }.getOrDefault(false)
     }
 
     override fun onRebind(intent: Intent?) {
+        intent?.setExtrasClassLoader(StubService::class.java.classLoader)
         val svcClassName = intent?.getStringExtra("ms.stub.target_service") ?: return
         val svc = runningServices[svcClassName] ?: return
-        val targetIntent = intent.getParcelableExtra<Intent>(VirtualProcessManager.EXTRA_TARGET_INTENT) ?: intent
+        val targetIntent = extractTargetIntent(intent)
         runCatching { svc.onRebind(targetIntent) }
+    }
+
+    private fun extractTargetIntent(wrapper: Intent?): Intent? {
+        if (wrapper == null) return null
+        wrapper.setExtrasClassLoader(StubService::class.java.classLoader)
+        val targetIntent = wrapper.getParcelableExtra<Intent>(VirtualProcessManager.EXTRA_TARGET_INTENT) ?: wrapper
+        TargetAppLoader.getTargetClassLoader()?.let { targetIntent.setExtrasClassLoader(it) }
+        return targetIntent
     }
 
     override fun onDestroy() {
@@ -58,6 +84,7 @@ open class StubService : Service() {
 
     private fun resolveOrCreateTargetService(intent: Intent?): Service? {
         if (intent == null) return null
+        intent.setExtrasClassLoader(StubService::class.java.classLoader)
         val targetPkg = intent.getStringExtra(VirtualProcessManager.EXTRA_TARGET_PKG) ?: return null
         val svcClassName = intent.getStringExtra("ms.stub.target_service") ?: return null
 
@@ -66,11 +93,12 @@ open class StubService : Service() {
             val cl = TargetAppLoader.getTargetClassLoader() ?: classLoader
             val instance = cl.loadClass(name).getDeclaredConstructor().newInstance() as Service
             val targetApp = TargetAppLoader.getTargetApplication()
+            val svcCtx = TargetAppLoader.createServiceContext(applicationContext, instance)
             ReflectUtils.invoke(
                 instance,
                 "attachBaseContext",
                 arrayOf(Context::class.java),
-                targetApp ?: applicationContext
+                svcCtx
             )
             if (targetApp != null) {
                 ReflectUtils.setFieldValue(instance, "mApplication", targetApp)

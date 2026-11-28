@@ -32,6 +32,44 @@ public final class WifiAndDeviceProxy {
                 "android.net.wifi.IWifiManager$Stub",
                 raw -> (proxy, method, args) -> handleWifi(raw, method, args)
         );
+        // Also wrap cached WifiManager.mService on hostContext if already initialized
+        try {
+            VirtualCore core = VirtualCore.get();
+            if (core != null) {
+                Object wm = core.getHostContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    Object rawSvc = ReflectUtils.getFieldValue(wm, "mService");
+                    if (rawSvc != null && !java.lang.reflect.Proxy.isProxyClass(rawSvc.getClass())) {
+                        Class<?>[] ifaces = rawSvc.getClass().getInterfaces();
+                        if (ifaces.length > 0) {
+                            Object proxySvc = java.lang.reflect.Proxy.newProxyInstance(
+                                    rawSvc.getClass().getClassLoader(),
+                                    ifaces,
+                                    (p, m, a) -> handleWifi(rawSvc, m, a)
+                            );
+                            ReflectUtils.setFieldValue(wm, "mService", proxySvc);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Sanitizes a WifiInfo object obtained from ANY source (including Android 12+
+     * ConnectivityManager NetworkCapabilities.getTransportInfo()) whenever virtual location
+     * or Wi-Fi privacy protection is enabled.
+     */
+    public static void sanitizeWifiInfoIfNeeded(WifiInfo info, VirtualCore core) {
+        if (info == null || core == null) return;
+        CloneConfig cfg = core.getEnvStore().loadConfig();
+        WifiProfile wifi = cfg.getWifi();
+        DeviceProfile dev = cfg.getDevice();
+        if (wifi.getEnabled() || wifi.getProtectRealWifi()) {
+            patchWifiInfo(info, wifi, dev);
+        } else if (cfg.getLocation().getEnabled()) {
+            maskBssidOnly(info);
+        }
     }
 
     public static void applyDeviceProfile(CloneConfig config) {

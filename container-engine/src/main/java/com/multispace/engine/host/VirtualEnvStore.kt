@@ -59,6 +59,12 @@ class VirtualEnvStore(private val context: Context) {
     fun targetExternalDir(targetPkg: String): File =
         File(rootDir, "external/$targetPkg").apply { mkdirs() }
 
+    fun targetExternalObbDir(targetPkg: String): File =
+        File(rootDir, "external_obb/$targetPkg").apply { mkdirs() }
+
+    fun targetExternalMediaDir(targetPkg: String): File =
+        File(rootDir, "external_media/$targetPkg").apply { mkdirs() }
+
     @JvmOverloads
     fun loadConfig(fallback: CloneConfig? = null): CloneConfig {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -114,7 +120,10 @@ class VirtualEnvStore(private val context: Context) {
     }
 
     fun computeDataSizeBytes(targetPkg: String): Long {
-        return dirSize(targetDataDir(targetPkg)) + dirSize(targetExternalDir(targetPkg))
+        return dirSize(targetDataDir(targetPkg)) +
+            dirSize(targetExternalDir(targetPkg)) +
+            dirSize(targetExternalObbDir(targetPkg)) +
+            dirSize(targetExternalMediaDir(targetPkg))
     }
 
     fun clearTargetData(targetPkg: String, cacheOnly: Boolean) {
@@ -124,9 +133,13 @@ class VirtualEnvStore(private val context: Context) {
         } else {
             deleteChildren(targetDataDir(targetPkg))
             deleteChildren(targetExternalDir(targetPkg))
+            deleteChildren(targetExternalObbDir(targetPkg))
+            deleteChildren(targetExternalMediaDir(targetPkg))
             // Recreate standard directories
             targetDataDir(targetPkg)
             targetExternalDir(targetPkg)
+            targetExternalObbDir(targetPkg)
+            targetExternalMediaDir(targetPkg)
         }
     }
 
@@ -253,6 +266,8 @@ class VirtualEnvStore(private val context: Context) {
     fun buildRedirectRules(targetPkg: String): List<Pair<String, String>> {
         val dataDst = targetDataDir(targetPkg).absolutePath
         val extDst = targetExternalDir(targetPkg).absolutePath
+        val obbDst = targetExternalObbDir(targetPkg).absolutePath
+        val mediaDst = targetExternalMediaDir(targetPkg).absolutePath
         val extStorage = Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
         val userId = android.os.Process.myUid() / 100000
         val list = mutableListOf(
@@ -260,7 +275,11 @@ class VirtualEnvStore(private val context: Context) {
             "/data/user/0/$targetPkg" to dataDst,
             "/data/user_de/0/$targetPkg" to dataDst,
             "/sdcard/Android/data/$targetPkg" to extDst,
-            "$extStorage/Android/data/$targetPkg" to extDst
+            "$extStorage/Android/data/$targetPkg" to extDst,
+            "/sdcard/Android/obb/$targetPkg" to obbDst,
+            "$extStorage/Android/obb/$targetPkg" to obbDst,
+            "/sdcard/Android/media/$targetPkg" to mediaDst,
+            "$extStorage/Android/media/$targetPkg" to mediaDst
         )
         if (userId > 0) {
             list.add("/data/user/$userId/$targetPkg" to dataDst)

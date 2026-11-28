@@ -298,10 +298,15 @@ public final class ActivityManagerProxy {
             switch (name) {
                 case "startActivity":
                 case "startActivityAsUser":
+                case "startActivityAsCaller":
                     if (shouldNeutralizeAdStart(args, core)) {
                         return 0;
                     }
                     rewriteActivityIntentArg(args, core);
+                    break;
+
+                case "startActivities":
+                    rewriteActivityIntentArrayArg(args, core);
                     break;
 
                 case "startService":
@@ -311,24 +316,42 @@ public final class ActivityManagerProxy {
                     rewriteServiceIntentArg(args, core);
                     break;
 
+                case "stopService":
+                    if (rewriteStopServiceArg(args, core)) {
+                        // Dispatch stop command to our multiplexed StubService via startService
+                        return 1;
+                    }
+                    break;
+
+                case "setServiceForeground":
+                    fixSetServiceForegroundArgs(args, core);
+                    break;
+
                 case "registerReceiver":
                 case "registerReceiverWithFeature":
                     fixAndroid14ReceiverFlags(args);
+                    stripTargetPrivateBroadcastPermission(args, targetPkg);
                     break;
 
                 case "broadcastIntent":
                 case "broadcastIntentWithFeature":
+                    if (maybeDispatchLocalStaticReceiver(args, core)) {
+                        return 0;
+                    }
                     rewriteBroadcastIntentPackage(args, targetPkg, shellPkg);
+                    stripTargetPrivateRequiredPermissions(args, targetPkg);
                     break;
 
                 case "getIntentSender":
                 case "getIntentSenderWithFeature":
                 case "getIntentSenderWithSourceToken":
-                    if (args != null && args.length > 1) {
-                        Object pkgArg = args[1];
-                        if (pkgArg == null || (pkgArg instanceof String && (((String) pkgArg).isEmpty() || targetPkg.equals(pkgArg)))) {
-                            args[1] = shellPkg;
-                        }
+                    fixIntentSenderArgs(args, core, targetPkg, shellPkg);
+                    break;
+
+                case "grantUriPermission":
+                case "revokeUriPermission":
+                    if (isTargetOwnedUriArg(args, core)) {
+                        return null;
                     }
                     break;
 
@@ -366,7 +389,7 @@ public final class ActivityManagerProxy {
                                 (List<ActivityManager.RunningAppProcessInfo>) res;
                         for (ActivityManager.RunningAppProcessInfo info : procs) {
                             if (info.processName != null && info.processName.startsWith(shellPkg + ":p")) {
-                                info.processName = targetPkg;
+                                info.processName = TargetAppLoader.resolveVirtualProcessName(info.processName, targetPkg);
                                 info.pkgList = new String[]{targetPkg};
                             }
                         }
@@ -487,8 +510,255 @@ public final class ActivityManagerProxy {
                         args[i] = pm.wrapActivityIntent(intent, ai);
                         return;
                     }
+                    sanitizeExternalUriGrantFlags(intent, core);
                 }
             }
+        }
+
+        private void rewriteActivityIntentArrayArg(Object[] args, VirtualCore core) {
+            if (args == null) return;
+            VirtualPackageParser parser = core.getPackageParser();
+            VirtualProcessManager pm = core.getProcessManager();
+            for (Object arg : args) {
+                if (arg instanceof Intent[]) {
+                    Intent[] intents = (Intent[]) arg;
+                    for (int j = 0; j < intents.length; j++) {
+                        if (intents[j] == null || intents[j].hasExtra(VirtualProcessManager.EXTRA_TARGET_INTENT)) {
+                            continue;
+                        }
+                        ActivityInfo ai = resolveTargetActivity(intents[j], parser, core.getTargetPackageName());
+                        if (ai != null) {
+                            intents[j] = pm.wrapActivityIntent(intents[j], ai);
+                        } else {
+                            sanitizeExternalUriGrantFlags(intents[j], core);
+                        }
+                    }
+                }
+            }
+        }
+
+        static void sanitizeExternalUriGrantFlags(Intent intent, VirtualCore core) {
+            if (intent == null || core == null) return;
+            int grantMask = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            if ((intent.getFlags() & grantMask) == 0) return;
+            android.net.Uri data = intent.getData();
+            if (isTargetOwnedContentUri(data, core)) {
+                intent.setFlags(intent.getFlags() & ~grantMask);
+                return;
+            }
+            android.content.ClipData clip = intent.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    if (isTargetOwnedContentUri(clip.getItemAt(i).getUri(), core)) {
+                        intent.setFlags(intent.getFlags() & ~grantMask);
+                        return;
+                    }
+                }
+            }
+        }
+
+        private static boolean isTargetOwnedContentUri(android.net.Uri uri, VirtualCore core) {
+            if (uri == null || !"content".equals(uri.getScheme())) return false;
+            String auth = uri.getAuthority();
+            if (auth == null || auth.isEmpty()) return false;
+            int atIdx = auth.indexOf('@');
+            if (atIdx >= 0 && atIdx + 1 < auth.length()) auth = auth.substring(atIdx + 1);
+            return core.getPackageParser().findProviderByAuthority(auth) != null
+                    || auth.startsWith(core.getTargetPackageName());
+        }
+
+        private static boolean isTargetOwnedUriArg(Object[] args, VirtualCore core) {
+            if (args == null) return false;
+            for (Object arg : args) {
+                if (arg instanceof android.net.Uri && isTargetOwnedContentUri((android.net.Uri) arg, core)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean rewriteStopServiceArg(Object[] args, VirtualCore core) {
+            if (args == null) return false;
+            String targetPkg = core.getTargetPackageName();
+            VirtualPackageParser parser = core.getPackageParser();
+            VirtualProcessManager pm = core.getProcessManager();
+            for (Object arg : args) {
+                if (arg instanceof Intent) {
+                    Intent intent = (Intent) arg;
+                    ComponentName cn = intent.getComponent();
+                    String svcClass = null;
+                    String procName = targetPkg;
+                    if (cn != null && targetPkg.equals(cn.getPackageName())) {
+                        svcClass = cn.getClassName();
+                        ServiceInfo si = parser.findServiceInfo(svcClass);
+                        if (si != null && si.processName != null) procName = si.processName;
+                    } else if (cn == null && targetPkg.equals(intent.getPackage())) {
+                        android.content.pm.ResolveInfo ri = parser.resolveServiceIntent(intent);
+                        if (ri != null && ri.serviceInfo != null) {
+                            svcClass = ri.serviceInfo.name;
+                            if (ri.serviceInfo.processName != null) procName = ri.serviceInfo.processName;
+                        }
+                    }
+                    if (svcClass != null) {
+                        Intent stopCmd = pm.wrapServiceIntent(intent, targetPkg, svcClass, procName);
+                        stopCmd.setAction(com.multispace.engine.stub.StubService.ACTION_STOP_VIRTUAL_SERVICE);
+                        try {
+                            core.getHostContext().startService(stopCmd);
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void fixSetServiceForegroundArgs(Object[] args, VirtualCore core) {
+            if (args == null) return;
+            String targetPkg = core.getTargetPackageName();
+            String shellPkg = core.getShellPackageName();
+            String stubSvcName = resolveCurrentStubServiceClassName();
+            for (int i = 0; i < args.length; i++) {
+                if (args[i] instanceof ComponentName) {
+                    ComponentName cn = (ComponentName) args[i];
+                    if (targetPkg.equals(cn.getPackageName())) {
+                        args[i] = new ComponentName(shellPkg, stubSvcName);
+                    }
+                }
+            }
+            // Android 14+ (API 34+): setServiceForeground(..., int foregroundServiceType) requires a type
+            // declared on StubService in manifest (dataSync|mediaPlayback|location|specialUse).
+            if (Build.VERSION.SDK_INT >= AndroidVersionCompat.API_U && args.length >= 6) {
+                int lastIdx = args.length - 1;
+                if (args[lastIdx] instanceof Integer) {
+                    int fgsType = (Integer) args[lastIdx];
+                    int allowedMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                            | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                            | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                            | ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+                    if (fgsType == 0 || (fgsType & ~allowedMask) != 0) {
+                        int safe = fgsType & allowedMask;
+                        args[lastIdx] = safe != 0 ? safe : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                    }
+                }
+            }
+        }
+
+        private static String resolveCurrentStubServiceClassName() {
+            int slot = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                String proc = android.app.Application.getProcessName();
+                if (proc != null && proc.contains(":p")) {
+                    try {
+                        slot = Integer.parseInt(proc.substring(proc.lastIndexOf(":p") + 2));
+                    } catch (Throwable ignored) {}
+                }
+            }
+            if (slot < 0 || slot >= VirtualProcessManager.MAX_STUB_SLOTS) slot = 0;
+            return VirtualProcessManager.STUB_SERVICE_PREFIX + slot;
+        }
+
+        private void fixIntentSenderArgs(Object[] args, VirtualCore core, String targetPkg, String shellPkg) {
+            if (args == null || args.length < 2) return;
+            int senderType = args[0] instanceof Integer ? (Integer) args[0] : -1;
+            Object pkgArg = args[1];
+            if (pkgArg == null || (pkgArg instanceof String && (((String) pkgArg).isEmpty() || targetPkg.equals(pkgArg)))) {
+                args[1] = shellPkg;
+            }
+            VirtualPackageParser parser = core.getPackageParser();
+            VirtualProcessManager pm = core.getProcessManager();
+            for (Object arg : args) {
+                if (arg instanceof Intent[]) {
+                    Intent[] intents = (Intent[]) arg;
+                    for (int j = 0; j < intents.length; j++) {
+                        Intent intent = intents[j];
+                        if (intent == null || intent.hasExtra(VirtualProcessManager.EXTRA_TARGET_INTENT)) continue;
+                        if (senderType == 2) { // INTENT_SENDER_ACTIVITY
+                            ActivityInfo ai = resolveTargetActivity(intent, parser, targetPkg);
+                            if (ai != null) {
+                                intents[j] = pm.wrapActivityIntent(intent, ai);
+                            }
+                        } else if (senderType == 4 || senderType == 5) { // SERVICE / FOREGROUND_SERVICE
+                            ComponentName cn = intent.getComponent();
+                            if (cn != null && targetPkg.equals(cn.getPackageName())) {
+                                ServiceInfo si = parser.findServiceInfo(cn.getClassName());
+                                intents[j] = pm.wrapServiceIntent(intent, targetPkg, cn.getClassName(), si != null ? si.processName : targetPkg);
+                            }
+                        } else if (senderType == 1) { // INTENT_SENDER_BROADCAST
+                            if (targetPkg.equals(intent.getPackage())) {
+                                intent.setPackage(shellPkg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private void stripTargetPrivateBroadcastPermission(Object[] args, String targetPkg) {
+            if (args == null) return;
+            for (int i = 0; i < args.length; i++) {
+                if (args[i] instanceof String) {
+                    String s = (String) args[i];
+                    if (s.contains(targetPkg) && s.contains("permission")) {
+                        args[i] = null;
+                    }
+                }
+            }
+        }
+
+        private void stripTargetPrivateRequiredPermissions(Object[] args, String targetPkg) {
+            if (args == null) return;
+            for (int i = 0; i < args.length; i++) {
+                if (args[i] instanceof String[]) {
+                    String[] perms = (String[]) args[i];
+                    boolean changed = false;
+                    java.util.List<String> kept = new java.util.ArrayList<>(perms.length);
+                    for (String p : perms) {
+                        if (p != null && p.contains(targetPkg)) {
+                            changed = true;
+                        } else if (p != null) {
+                            kept.add(p);
+                        }
+                    }
+                    if (changed) {
+                        args[i] = kept.isEmpty() ? null : kept.toArray(new String[0]);
+                    }
+                }
+            }
+        }
+
+        private boolean maybeDispatchLocalStaticReceiver(Object[] args, VirtualCore core) {
+            if (args == null) return false;
+            String targetPkg = core.getTargetPackageName();
+            for (Object arg : args) {
+                if (arg instanceof Intent) {
+                    Intent intent = (Intent) arg;
+                    ComponentName cn = intent.getComponent();
+                    if (cn != null && targetPkg.equals(cn.getPackageName())) {
+                        ClassLoader cl = TargetAppLoader.getTargetClassLoader();
+                        android.content.Context ctx = TargetAppLoader.getTargetApplication() != null
+                                ? TargetAppLoader.getTargetApplication()
+                                : core.getHostContext();
+                        if (cl != null) {
+                            final Intent copy = new Intent(intent);
+                            copy.setExtrasClassLoader(cl);
+                            final String clsName = cn.getClassName();
+                            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                                try {
+                                    Object rec = cl.loadClass(clsName).getDeclaredConstructor().newInstance();
+                                    if (rec instanceof android.content.BroadcastReceiver) {
+                                        ((android.content.BroadcastReceiver) rec).onReceive(ctx, copy);
+                                    }
+                                } catch (Throwable t) {
+                                    Log.w(TAG, "Local static receiver dispatch failed for " + clsName + ": " + t.getMessage());
+                                }
+                            });
+                            return true;
+                        }
+                    }
+                    break;
+                }
+            }
+            return false;
         }
 
         private void rewriteServiceIntentArg(Object[] args, VirtualCore core) {

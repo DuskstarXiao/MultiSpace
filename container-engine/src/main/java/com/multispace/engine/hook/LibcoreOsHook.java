@@ -87,17 +87,28 @@ public final class LibcoreOsHook {
 
     private static boolean isPathMethod(String name) {
         return "open".equals(name)
+                || "openat".equals(name)
                 || "access".equals(name)
+                || "faccessat".equals(name)
                 || "stat".equals(name)
                 || "lstat".equals(name)
+                || "fstatat".equals(name)
                 || "statvfs".equals(name)
                 || "mkdir".equals(name)
+                || "mkdirat".equals(name)
+                || "rmdir".equals(name)
+                || "unlink".equals(name)
+                || "unlinkat".equals(name)
                 || "remove".equals(name)
                 || "rename".equals(name)
+                || "renameat".equals(name)
                 || "readlink".equals(name)
+                || "realpath".equals(name)
                 || "symlink".equals(name)
+                || "link".equals(name)
                 || "chmod".equals(name)
                 || "chown".equals(name)
+                || "truncate".equals(name)
                 || "execve".equals(name);
     }
 }

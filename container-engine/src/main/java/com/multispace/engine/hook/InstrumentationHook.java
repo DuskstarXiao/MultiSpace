@@ -82,6 +82,7 @@ public final class InstrumentationHook extends Instrumentation {
         patchTargetActivityContext(activity);
         boolean isTarget = isTargetActivity(activity);
         if (isTarget) {
+            ensureTargetParcelClassLoaders(activity, icicle);
             de.robv.android.xposed.XposedBridge.dispatchLifecycleBefore(activity, "onCreate", icicle);
         }
         base.callActivityOnCreate(activity, icicle);
@@ -102,6 +103,7 @@ public final class InstrumentationHook extends Instrumentation {
         patchTargetActivityContext(activity);
         boolean isTarget = isTargetActivity(activity);
         if (isTarget) {
+            ensureTargetParcelClassLoaders(activity, icicle);
             de.robv.android.xposed.XposedBridge.dispatchLifecycleBefore(activity, "onCreate", icicle);
         }
         base.callActivityOnCreate(activity, icicle, persistentState);
@@ -172,13 +174,48 @@ public final class InstrumentationHook extends Instrumentation {
 
     @Override
     public void callActivityOnNewIntent(Activity activity, Intent intent) {
+        Intent effective = unwrapIntentIfNeeded(intent);
         boolean isTarget = isTargetActivity(activity);
         if (isTarget) {
-            de.robv.android.xposed.XposedBridge.dispatchLifecycleBefore(activity, "onNewIntent", intent);
+            ClassLoader targetCl = TargetAppLoader.getTargetClassLoader();
+            if (effective != null && targetCl != null) {
+                effective.setExtrasClassLoader(targetCl);
+            }
+            de.robv.android.xposed.XposedBridge.dispatchLifecycleBefore(activity, "onNewIntent", effective);
         }
-        base.callActivityOnNewIntent(activity, intent);
+        base.callActivityOnNewIntent(activity, effective);
         if (isTarget) {
-            de.robv.android.xposed.XposedBridge.dispatchLifecycleAfter(activity, "onNewIntent", intent);
+            de.robv.android.xposed.XposedBridge.dispatchLifecycleAfter(activity, "onNewIntent", effective);
+        }
+    }
+
+    private static Intent unwrapIntentIfNeeded(Intent intent) {
+        if (intent == null) return null;
+        try {
+            if (intent.hasExtra(com.multispace.engine.host.VirtualProcessManager.EXTRA_TARGET_INTENT)) {
+                intent.setExtrasClassLoader(InstrumentationHook.class.getClassLoader());
+                Intent unwrapped = intent.getParcelableExtra(
+                        com.multispace.engine.host.VirtualProcessManager.EXTRA_TARGET_INTENT
+                );
+                if (unwrapped != null) {
+                    return unwrapped;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return intent;
+    }
+
+    private static void ensureTargetParcelClassLoaders(Activity activity, Bundle icicle) {
+        ClassLoader targetCl = TargetAppLoader.getTargetClassLoader();
+        if (targetCl == null) return;
+        if (icicle != null) {
+            icicle.setClassLoader(targetCl);
+        }
+        if (activity != null) {
+            Intent intent = activity.getIntent();
+            if (intent != null) {
+                intent.setExtrasClassLoader(targetCl);
+            }
         }
     }
 

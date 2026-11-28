@@ -43,10 +43,39 @@ public final class PackageManagerProxy {
             ReflectUtils.setStaticFieldValue(atClass, "sPackageManager", proxy);
             PackageManager appPm = context.getPackageManager();
             ReflectUtils.setFieldValue(appPm, "mPM", proxy);
+            installPermissionManagerProxy(atClass);
             Log.i(TAG, "IPackageManagerProxy installed.");
         } catch (Throwable t) {
             Log.e(TAG, "Failed to install IPackageManagerProxy", t);
         }
+    }
+
+    /**
+     * Wraps ActivityThread.sPermissionManager (Android 11~16 IPermissionManager) so pre-cached
+     * permission checks rewrite targetPkg -> shellPkg cleanly.
+     */
+    private static void installPermissionManagerProxy(Class<?> atClass) {
+        try {
+            Object rawPermMgr = ReflectUtils.invokeStatic(atClass, "getPermissionManager", new Class<?>[0]);
+            if (rawPermMgr == null || Proxy.isProxyClass(rawPermMgr.getClass())) return;
+            Class<?>[] ifaces = rawPermMgr.getClass().getInterfaces();
+            if (ifaces.length == 0) return;
+            Object permProxy = Proxy.newProxyInstance(
+                    rawPermMgr.getClass().getClassLoader(),
+                    ifaces,
+                    (p, method, args) -> {
+                        VirtualCore core = VirtualCore.get();
+                        SystemServicesSanitizerProxy.sanitizeArgs(args, core, true);
+                        try {
+                            return method.invoke(rawPermMgr, args);
+                        } catch (java.lang.reflect.InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    }
+            );
+            ReflectUtils.setStaticFieldValue(atClass, "sPermissionManager", permProxy);
+            Log.i(TAG, "ActivityThread.sPermissionManager proxy installed.");
+        } catch (Throwable ignored) {}
     }
 
     private static Object handle(
@@ -202,9 +231,62 @@ public final class PackageManagerProxy {
                     }
                     break;
                 }
+                case "getComponentEnabledSetting": {
+                    if (args[0] instanceof ComponentName
+                            && targetPkg.equals(((ComponentName) args[0]).getPackageName())) {
+                        return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+                    }
+                    break;
+                }
                 case "setApplicationEnabledSetting": {
                     if (args[0] instanceof String && targetPkg.equals(args[0])) {
                         return null;
+                    }
+                    break;
+                }
+                case "getApplicationEnabledSetting": {
+                    if (args[0] instanceof String && targetPkg.equals(args[0])) {
+                        return PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+                    }
+                    break;
+                }
+                case "checkSignatures": {
+                    if (args.length >= 2 && args[0] instanceof String && args[1] instanceof String) {
+                        String p1 = (String) args[0];
+                        String p2 = (String) args[1];
+                        if ((targetPkg.equals(p1) && shellPkg.equals(p2))
+                                || (shellPkg.equals(p1) && targetPkg.equals(p2))) {
+                            return PackageManager.SIGNATURE_MATCH;
+                        }
+                    }
+                    break;
+                }
+                case "queryContentProviders": {
+                    if (args[0] instanceof String && targetPkg.equals(args[0])) {
+                        ProviderInfo[] providers = prepared.getPackageInfo().providers;
+                        java.util.List<ProviderInfo> list = providers != null
+                                ? java.util.Arrays.asList(providers)
+                                : Collections.emptyList();
+                        return wrapListResult(method.getReturnType(), list);
+                    }
+                    break;
+                }
+                case "queryIntentContentProviders": {
+                    if (args[0] instanceof Intent) {
+                        Intent intent = (Intent) args[0];
+                        if (targetPkg.equals(intent.getPackage())
+                                || (intent.getComponent() != null && targetPkg.equals(intent.getComponent().getPackageName()))) {
+                            ProviderInfo[] providers = prepared.getPackageInfo().providers;
+                            if (providers != null && providers.length > 0) {
+                                java.util.List<ResolveInfo> list = new java.util.ArrayList<>(providers.length);
+                                for (ProviderInfo pi : providers) {
+                                    ResolveInfo ri = new ResolveInfo();
+                                    ri.providerInfo = pi;
+                                    list.add(ri);
+                                }
+                                return wrapQueryResult(method.getReturnType(), list);
+                            }
+                        }
                     }
                     break;
                 }
@@ -220,6 +302,10 @@ public final class PackageManagerProxy {
     }
 
     private static Object wrapQueryResult(Class<?> returnType, java.util.List<ResolveInfo> list) {
+        return wrapListResult(returnType, list);
+    }
+
+    private static Object wrapListResult(Class<?> returnType, java.util.List<?> list) {
         if (returnType != null && returnType.getName().contains("ParceledListSlice")) {
             Object slice = ReflectUtils.newInstance(
                     returnType,

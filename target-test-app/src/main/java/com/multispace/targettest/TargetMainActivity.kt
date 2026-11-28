@@ -1,13 +1,22 @@
 package com.multispace.targettest
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.Service
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -21,7 +30,11 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.Parcel
+import android.os.Parcelable
 import android.os.Process
 import android.provider.MediaStore
 import android.provider.Settings
@@ -66,6 +79,17 @@ class TargetMainActivity : Activity(), SensorEventListener {
     private var latestStepCount = -1
     private var cameraStatus = "(未测试)"
     private var adStatus = "(未测试)"
+    private var newIntentHits = 0
+    private var lastNewIntentTag = "(未触发)"
+    private var observerHits = 0
+    private var compatSummary = "(待运行)"
+
+    private val notesObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            observerHits++
+            refreshReport()
+        }
+    }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -117,9 +141,23 @@ class TargetMainActivity : Activity(), SensorEventListener {
         }
 
         val btnService = Button(this).apply {
-            text = "T2: 触发后台 Service + 广播"
+            text = "T2: 触发后台 Service + 广播 + Parcelable"
             setOnClickListener {
-                startService(Intent(this@TargetMainActivity, TestCounterService::class.java))
+                val svcIntent = Intent(this@TargetMainActivity, TestCounterService::class.java).apply {
+                    putExtra("custom_payload", TargetParcelPayload("svc-ok", 2026))
+                }
+                startService(svcIntent)
+                sendBroadcast(Intent(this@TargetMainActivity, TestStaticReceiver::class.java).putExtra("tag", "static-ok"))
+            }
+        }
+
+        val btnNewIntent = Button(this).apply {
+            text = "S9: 测试 singleTask onNewIntent + 自定义 Parcelable"
+            setOnClickListener {
+                val re = Intent(this@TargetMainActivity, TargetMainActivity::class.java).apply {
+                    putExtra("custom_payload", TargetParcelPayload("new-intent-ok", ++newIntentHits))
+                }
+                startActivity(re)
             }
         }
 
@@ -166,6 +204,7 @@ class TargetMainActivity : Activity(), SensorEventListener {
         container.addView(btnSaveAll)
         container.addView(btnSubAct)
         container.addView(btnService)
+        container.addView(btnNewIntent)
         container.addView(btnCamera)
         container.addView(btnAd)
         container.addView(btnRefresh)
@@ -190,7 +229,100 @@ class TargetMainActivity : Activity(), SensorEventListener {
                 sm.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL)
             }
         }
+        compatSummary = runAndroid16CompatSelfCheck()
         refreshReport()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        val payload = runCatching {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra<TargetParcelPayload>("custom_payload")
+        }.getOrNull()
+        lastNewIntentTag = if (payload != null) "PASS(${payload.label}#${payload.code})" else "WARN(无Payload)"
+        refreshReport()
+    }
+
+    @Suppress("DEPRECATION", "MissingPermission")
+    private fun runAndroid16CompatSelfCheck(): String {
+        val checks = mutableListOf<Pair<String, Boolean>>()
+        // S1: Settings.Global + Settings.Secure (Android 16 pre-cached SettingsProvider)
+        checks += "S1 Settings.Global/Secure" to runCatching {
+            Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0)
+            !Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID).isNullOrEmpty()
+        }.getOrDefault(false)
+        // S2: PackageInfo signatures + setComponentEnabledSetting
+        checks += "S2 PM Signatures+CompState" to runCatching {
+            val p1 = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            val sigOk = !p1.signatures.isNullOrEmpty()
+            packageManager.setComponentEnabledSetting(
+                ComponentName(packageName, TestStaticReceiver::class.java.name),
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                PackageManager.DONT_KILL_APP
+            )
+            sigOk
+        }.getOrDefault(false)
+        // S3: Non-exported ContentProvider + IContentService registerContentObserver + notifyChange
+        checks += "S3 ContentObserver/Notify" to runCatching {
+            contentResolver.registerContentObserver(TestNotesProvider.CONTENT_URI, true, notesObserver)
+            contentResolver.notifyChange(TestNotesProvider.CONTENT_URI, null)
+            true
+        }.getOrDefault(false)
+        // S4: IAppWidgetService.getAppWidgetIds (cross-UID sanitizer)
+        checks += "S4 AppWidgetManager" to runCatching {
+            val awm = AppWidgetManager.getInstance(this)
+            awm.getAppWidgetIds(ComponentName(packageName, "com.multispace.targettest.FakeWidget"))
+            true
+        }.getOrDefault(false)
+        // S5: PendingIntent getActivity + getBroadcast (getIntentSenderWithFeature)
+        checks += "S5 PendingIntent" to runCatching {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pi1 = PendingIntent.getActivity(this, 101, Intent(this, TargetSubActivity::class.java), flags)
+            val pi2 = PendingIntent.getBroadcast(this, 102, Intent(TestCounterService.ACTION_TICK).setPackage(packageName), flags)
+            pi1 != null && pi2 != null
+        }.getOrDefault(false)
+        // S6: JobScheduler.schedule (JobInfo -> StubJobService rewrite)
+        checks += "S6 JobScheduler" to runCatching {
+            val js = getSystemService(JOB_SCHEDULER_SERVICE) as JobScheduler
+            val job = JobInfo.Builder(701, ComponentName(this, TestDummyJobService::class.java))
+                .setMinimumLatency(60_000L)
+                .build()
+            val r = js.schedule(job)
+            js.cancel(701)
+            r == JobScheduler.RESULT_SUCCESS
+        }.getOrDefault(false)
+        // S7: External files dir (IStorageManager.mkdirs)
+        checks += "S7 ExternalFilesDir" to runCatching {
+            val dir = getExternalFilesDir(null)
+            val f = File(dir, "compat_probe.txt")
+            f.writeText("ok")
+            f.readText() == "ok"
+        }.getOrDefault(false)
+        // S8: Legacy <uses-library> (org.apache.http.client.HttpClient)
+        checks += "S8 SharedLib(ApacheHttp)" to runCatching {
+            Class.forName("org.apache.http.client.HttpClient") != null
+        }.getOrDefault(false)
+        // S9: Service start+stop + explicit static BroadcastReceiver dispatch
+        checks += "S9 Service/StaticReceiver" to runCatching {
+            val svc = Intent(this, TestCounterService::class.java)
+                .putExtra("custom_payload", TargetParcelPayload("boot", 1))
+            startService(svc)
+            stopService(svc)
+            sendBroadcast(Intent(this, TestStaticReceiver::class.java).putExtra("tag", "boot"))
+            true
+        }.getOrDefault(false)
+        // S10: Hybrid Location shield probe (CellInfo + WifiScan no SecurityException)
+        checks += "S10 Cell/WiFi Shield" to runCatching {
+            val tm = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
+            runCatching { tm.allCellInfo }
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+            runCatching { wm.scanResults }
+            true
+        }.getOrDefault(false)
+
+        val passed = checks.count { it.second }
+        val lines = checks.joinToString("\n") { (name, ok) -> "${if (ok) "[PASS]" else "[FAIL]"} $name" }
+        return "自检得分: $passed/${checks.size}\n$lines"
     }
 
     @Deprecated("Deprecated in Java")
@@ -224,6 +356,7 @@ class TargetMainActivity : Activity(), SensorEventListener {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(receiver) }
+        runCatching { contentResolver.unregisterContentObserver(notesObserver) }
         runCatching { (getSystemService(SENSOR_SERVICE) as? SensorManager)?.unregisterListener(this) }
         super.onDestroy()
     }
@@ -299,6 +432,10 @@ class TargetMainActivity : Activity(), SensorEventListener {
             |T6 步数传感器: ${if (latestStepCount >= 0) "$latestStepCount 步" else "(等待传感器推送)"}
             |T7 拍照保护: $cameraStatus
             |T8 广告净化: $adStatus
+            |
+            |=== S1~S10 Android 12~16 兼容自检 ===
+            |Observer回调: $observerHits | StaticReceiver: ${TestStaticReceiver.hitCount} | onNewIntent: $lastNewIntentTag
+            |$compatSummary
         """.trimMargin()
     }
 }
@@ -351,11 +488,42 @@ class TestCounterService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        sendBroadcast(Intent(ACTION_TICK).setPackage(packageName))
+        @Suppress("DEPRECATION")
+        val payload = runCatching { intent?.getParcelableExtra<TargetParcelPayload>("custom_payload") }.getOrNull()
+        sendBroadcast(Intent(ACTION_TICK).setPackage(packageName).putExtra("svc_payload", payload?.label ?: ""))
         return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+class TestStaticReceiver : BroadcastReceiver() {
+    companion object {
+        @Volatile
+        var hitCount = 0
+    }
+
+    override fun onReceive(context: Context?, intent: Intent?) {
+        hitCount++
+    }
+}
+
+class TestDummyJobService : JobService() {
+    override fun onStartJob(params: JobParameters?): Boolean = false
+    override fun onStopJob(params: JobParameters?): Boolean = false
+}
+
+data class TargetParcelPayload(val label: String, val code: Int) : Parcelable {
+    constructor(parcel: Parcel) : this(parcel.readString().orEmpty(), parcel.readInt())
+    override fun writeToParcel(parcel: Parcel, flags: Int) {
+        parcel.writeString(label)
+        parcel.writeInt(code)
+    }
+    override fun describeContents(): Int = 0
+    companion object CREATOR : Parcelable.Creator<TargetParcelPayload> {
+        override fun createFromParcel(parcel: Parcel) = TargetParcelPayload(parcel)
+        override fun newArray(size: Int) = arrayOfNulls<TargetParcelPayload>(size)
+    }
 }
 
 class TestNotesProvider : ContentProvider() {

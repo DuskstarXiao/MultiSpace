@@ -355,6 +355,8 @@ public final class TargetAppLoader {
 
                 // Inside sandbox child processes (:p0..:p9), bind mBoundApplication.info & appInfo
                 // so packers & SDKs inspecting ActivityThread.mBoundApplication see the target LoadedApk.
+                // Map :p0 -> targetPkg (the ONE main process) and :p1..:p9 -> targetPkg:pN so
+                // secondary processes never race with :p0 on main-process-only init / SQLite / MMKV locks!
                 String curProc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                         ? Application.getProcessName()
                         : "";
@@ -362,9 +364,10 @@ public final class TargetAppLoader {
                     try {
                         Object boundApp = ReflectUtils.getFieldValue(at, "mBoundApplication");
                         if (boundApp != null) {
+                            String virtualProc = resolveVirtualProcessName(curProc, ai.packageName);
                             ReflectUtils.setFieldValue(boundApp, "info", loadedApk);
                             ReflectUtils.setFieldValue(boundApp, "appInfo", ai);
-                            ReflectUtils.setFieldValue(boundApp, "processName", ai.processName != null ? ai.processName : ai.packageName);
+                            ReflectUtils.setFieldValue(boundApp, "processName", virtualProc);
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -463,6 +466,42 @@ public final class TargetAppLoader {
         } catch (Throwable ignored) {}
     }
 
+    /**
+     * Maps a sandbox stub process name (`<shellPkg>:p0..:p9`) to its virtualized target process name:
+     * `:p0` always maps to `targetPkg` (main process), while `:p1..:p9` map to `<targetPkg>:p1..:p9`
+     * so background/push/web child processes do not falsely detect themselves as the main process.
+     */
+    public static String resolveVirtualProcessName(String stubProcessName, String targetPkg) {
+        if (targetPkg == null) return stubProcessName;
+        if (stubProcessName == null || stubProcessName.isEmpty()) return targetPkg;
+        int colonIdx = stubProcessName.lastIndexOf(":p");
+        if (colonIdx < 0) return targetPkg;
+        String suffix = stubProcessName.substring(colonIdx);
+        return ":p0".equals(suffix) ? targetPkg : (targetPkg + suffix);
+    }
+
+    /**
+     * Creates a dedicated ContextImpl bound to the target LoadedApk for a virtual Service instance,
+     * keeping its mOuterContext, mBasePackageName, and Binder AttributionSource consistent with AOSP.
+     */
+    public static Context createServiceContext(Context fallbackCtx, android.app.Service serviceInstance) {
+        VirtualCore core = VirtualCore.get();
+        Object loadedApk = sTargetLoadedApk;
+        VirtualPackageParser.PreparedTargetApp prepared =
+                core != null ? core.getPackageParser().getPrepared() : null;
+        if (core != null && loadedApk != null && prepared != null && prepared.getPackageInfo().applicationInfo != null) {
+            Context ctx = createAppContext(core.getHostContext(), loadedApk, prepared.getPackageInfo().applicationInfo);
+            if (ctx != null && ctx != core.getHostContext()) {
+                if (serviceInstance != null) {
+                    ReflectUtils.setFieldValue(ctx, "mOuterContext", serviceInstance);
+                }
+                AndroidVersionCompat.fixContextPackageForBinder(ctx, core.getShellPackageName());
+                return ctx;
+            }
+        }
+        return sTargetApplication != null ? sTargetApplication : fallbackCtx;
+    }
+
     private static Context createAppContext(Context shellCtx, Object loadedApk, ApplicationInfo ai) {
         try {
             Class<?> atClass = ReflectUtils.findClass("android.app.ActivityThread");
@@ -490,11 +529,27 @@ public final class TargetAppLoader {
     private static void installLocalProviders(Context shellCtx, PackageInfo pkgInfo, ClassLoader cl) {
         if (pkgInfo.providers == null) return;
         Context appCtx = sTargetApplication != null ? sTargetApplication : shellCtx;
+        VirtualCore core = VirtualCore.get();
+        String curProc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? Application.getProcessName() : "";
+        int curSlot = 0;
+        if (curProc != null && curProc.contains(":p")) {
+            try {
+                curSlot = Integer.parseInt(curProc.substring(curProc.lastIndexOf(":p") + 2));
+            } catch (Throwable ignored) {}
+        }
+        String targetPkg = pkgInfo.packageName;
         for (ProviderInfo pi : pkgInfo.providers) {
             if (pi == null || pi.name == null || pi.authority == null) continue;
             // Only skip ProfileInstaller (attempts to write ART profile into system /data/misc/profiles)
             if (pi.name.startsWith("androidx.profileinstaller.")) {
                 continue;
+            }
+            // Match AOSP multi-process provider placement: only eager-install providers whose target
+            // process maps to the current stub slot (:p0 vs :p1..:p9). Other providers remain lazily
+            // installable on demand via getOrInstallProviderByAuthority().
+            if (core != null && curSlot > 0) {
+                int providerSlot = core.getProcessManager().allocateSlot(pi.processName, targetPkg);
+                if (providerSlot != curSlot) continue;
             }
             try {
                 // Skip if already lazily installed during packer attachBaseContext()

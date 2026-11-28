@@ -35,6 +35,12 @@ public final class LocationManagerProxy {
             new ConcurrentHashMap<>();
     private static final Map<Object, ScheduledFuture<?>> ACTIVE_NMEA =
             new ConcurrentHashMap<>();
+    // Tracks hardware listeners registered while virtual location was OFF so turning virtual
+    // location ON at runtime (hot-reload without restarting the clone) immediately detaches
+    // hardware GNSS updates and switches them to virtual coordinates!
+    private static final Map<Object, String> PASSTHROUGH_LISTENERS =
+            new ConcurrentHashMap<>();
+    private static volatile Object sRawLocationManager = null;
 
     private LocationManagerProxy() {}
 
@@ -42,7 +48,10 @@ public final class LocationManagerProxy {
         ServiceManagerHook.hookService(
                 Context.LOCATION_SERVICE,
                 "android.location.ILocationManager$Stub",
-                raw -> (proxy, method, args) -> handle(raw, method, args)
+                raw -> {
+                    sRawLocationManager = raw;
+                    return (proxy, method, args) -> handle(raw, method, args);
+                }
         );
         // Also wrap mService on hostContext's cached LocationManager instance if already constructed
         try {
@@ -52,6 +61,7 @@ public final class LocationManagerProxy {
                 if (lm != null) {
                     Object rawSvc = ReflectUtils.getFieldValue(lm, "mService");
                     if (rawSvc != null && !java.lang.reflect.Proxy.isProxyClass(rawSvc.getClass())) {
+                        sRawLocationManager = rawSvc;
                         Class<?>[] ifaces = rawSvc.getClass().getInterfaces();
                         if (ifaces.length > 0) {
                             Object proxySvc = java.lang.reflect.Proxy.newProxyInstance(
@@ -65,6 +75,38 @@ public final class LocationManagerProxy {
                 }
             }
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Called when clone config is hot-reloaded in-process: if virtual location was just enabled
+     * while real hardware listeners were already registered, detach them from the real OS service
+     * and take over delivery immediately without requiring a clone restart.
+     */
+    public static void onConfigReloaded(VirtualCore core) {
+        if (core == null) return;
+        LocationProfile locProfile = core.getEnvStore().loadConfig().getLocation();
+        if (!locProfile.getEnabled() || PASSTHROUGH_LISTENERS.isEmpty()) return;
+        Object raw = sRawLocationManager;
+        for (Map.Entry<Object, String> entry : new java.util.ArrayList<>(PASSTHROUGH_LISTENERS.entrySet())) {
+            Object listener = entry.getKey();
+            String provider = entry.getValue();
+            PASSTHROUGH_LISTENERS.remove(listener);
+            if (raw != null) {
+                try {
+                    Method unreg = ReflectUtils.findMethodByName(raw.getClass(), "unregisterLocationListener", 1);
+                    if (unreg != null) {
+                        unreg.invoke(raw, listener);
+                    } else {
+                        Method rem = ReflectUtils.findMethodByName(raw.getClass(), "removeUpdates", 3);
+                        if (rem != null) {
+                            rem.invoke(raw, listener, null, core.getShellPackageName());
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            scheduleContinuousCallbacks(listener, provider, core);
+            Log.i(TAG, "Hot-switched live hardware LocationListener to virtual provider=" + provider);
+        }
     }
 
     private static Object invokeRaw(Object raw, Method method, Object[] args) throws Throwable {
@@ -83,11 +125,25 @@ public final class LocationManagerProxy {
         SystemServicesSanitizerProxy.sanitizeArgs(args, core);
 
         LocationProfile locProfile = core.getEnvStore().loadConfig().getLocation();
+        String name = method.getName();
         if (!locProfile.getEnabled()) {
+            if ("requestLocationUpdates".equals(name) || "registerLocationListener".equals(name)) {
+                Object listener = findLocationListenerArg(args);
+                if (listener != null) {
+                    PASSTHROUGH_LISTENERS.put(listener, extractProviderArg(args));
+                }
+            } else if ("removeUpdates".equals(name) || "unregisterLocationListener".equals(name)) {
+                Object listener = findLocationListenerArg(args);
+                if (listener != null) PASSTHROUGH_LISTENERS.remove(listener);
+            }
             return invokeRaw(raw, method, args);
         }
 
-        String name = method.getName();
+        // If virtual location was hot-enabled since last call, migrate any passthrough hardware listeners
+        if (!PASSTHROUGH_LISTENERS.isEmpty()) {
+            onConfigReloaded(core);
+        }
+
         switch (name) {
             case "getLastLocation":
             case "getLastKnownLocation": {

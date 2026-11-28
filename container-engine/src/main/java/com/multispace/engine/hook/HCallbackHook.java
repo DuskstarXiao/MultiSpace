@@ -22,6 +22,7 @@ import java.util.List;
 public final class HCallbackHook implements Handler.Callback {
     private static final String TAG = "MS_HCallback";
     private static final int LAUNCH_ACTIVITY = 100;
+    private static final int NEW_INTENT = 112;
     private static final int EXECUTE_TRANSACTION = 159;
 
     private final Handler.Callback origCallback;
@@ -53,6 +54,8 @@ public final class HCallbackHook implements Handler.Callback {
         try {
             if (msg.what == LAUNCH_ACTIVITY && msg.obj != null) {
                 handleLegacyLaunchActivity(msg.obj);
+            } else if (msg.what == NEW_INTENT && msg.obj != null) {
+                handleLegacyNewIntent(msg.obj);
             } else if (msg.what == EXECUTE_TRANSACTION && msg.obj != null) {
                 handleExecuteTransaction(msg.obj);
             }
@@ -74,6 +77,7 @@ public final class HCallbackHook implements Handler.Callback {
 
         if (targetIntent != null && targetPkg != null) {
             TargetAppLoader.ensureTargetBound(targetPkg);
+            attachTargetClassLoader(targetIntent);
             ReflectUtils.setFieldValue(activityClientRecord, "intent", targetIntent);
             if (targetInfo != null) {
                 ReflectUtils.setFieldValue(activityClientRecord, "activityInfo", targetInfo);
@@ -85,11 +89,24 @@ public final class HCallbackHook implements Handler.Callback {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private void handleLegacyNewIntent(Object newIntentData) {
+        Object intentsObj = ReflectUtils.getFieldValue(newIntentData, "intents");
+        if (intentsObj instanceof List) {
+            unwrapIntentList((List<Object>) intentsObj);
+        }
+    }
+
     private void handleExecuteTransaction(Object clientTransaction) {
         List<Object> items = AndroidVersionCompat.extractTransactionItems(clientTransaction);
         for (Object item : items) {
             if (item == null) continue;
-            if (!"android.app.servertransaction.LaunchActivityItem".equals(item.getClass().getName())) {
+            String itemClassName = item.getClass().getName();
+            if ("android.app.servertransaction.NewIntentItem".equals(itemClassName)) {
+                handleNewIntentItem(item);
+                continue;
+            }
+            if (!"android.app.servertransaction.LaunchActivityItem".equals(itemClassName)) {
                 continue;
             }
             Intent stubIntent = (Intent) ReflectUtils.getFieldValue(item, "mIntent");
@@ -103,6 +120,7 @@ public final class HCallbackHook implements Handler.Callback {
 
             if (targetIntent != null && targetPkg != null) {
                 TargetAppLoader.ensureTargetBound(targetPkg);
+                attachTargetClassLoader(targetIntent);
                 ActivityInfo freshInfo = resolveFreshActivityInfo(stubIntent, targetInfo, targetIntent);
 
                 // 1. Android 9~11 (API 28~30): LaunchActivityItem creates ActivityClientRecord in execute()
@@ -121,6 +139,61 @@ public final class HCallbackHook implements Handler.Callback {
         // 3. Version-agnostic Android 15/16/17 safety net: even if ClientTransaction layout changes
         //    on an OEM ROM, scan mLaunchingActivities directly for any unpatched stub records!
         sweepUnpatchedLaunchingActivities();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void handleNewIntentItem(Object newIntentItem) {
+        try {
+            Object intentsObj = ReflectUtils.getFieldValue(newIntentItem, "mIntents");
+            if (intentsObj instanceof List) {
+                unwrapIntentList((List<Object>) intentsObj);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "handleNewIntentItem warning", t);
+        }
+    }
+
+    private void unwrapIntentList(List<Object> intents) {
+        if (intents == null || intents.isEmpty()) return;
+        for (int i = 0; i < intents.size(); i++) {
+            Object raw = intents.get(i);
+            if (!(raw instanceof Intent)) continue;
+            Intent stubIntent = (Intent) raw;
+            if (!stubIntent.hasExtra(VirtualProcessManager.EXTRA_TARGET_INTENT)) continue;
+            stubIntent.setExtrasClassLoader(HCallbackHook.class.getClassLoader());
+            Intent targetIntent = stubIntent.getParcelableExtra(VirtualProcessManager.EXTRA_TARGET_INTENT);
+            String targetPkg = stubIntent.getStringExtra(VirtualProcessManager.EXTRA_TARGET_PKG);
+            if (targetIntent == null) continue;
+            if (targetPkg != null) {
+                TargetAppLoader.ensureTargetBound(targetPkg);
+            }
+            attachTargetClassLoader(targetIntent);
+            // Preserve ReferrerIntent wrapper type when AOSP expects List<ReferrerIntent>
+            if ("com.android.internal.content.ReferrerIntent".equals(stubIntent.getClass().getName())) {
+                Object referrer = ReflectUtils.getFieldValue(stubIntent, "mReferrer");
+                Object wrapped = ReflectUtils.newInstance(
+                        stubIntent.getClass(),
+                        new Class<?>[]{Intent.class, String.class},
+                        targetIntent,
+                        referrer instanceof String ? referrer : targetPkg
+                );
+                if (wrapped != null) {
+                    intents.set(i, wrapped);
+                    Log.i(TAG, "Restored target ReferrerIntent for onNewIntent -> " + targetIntent.getComponent());
+                    continue;
+                }
+            }
+            intents.set(i, targetIntent);
+            Log.i(TAG, "Restored target Intent for onNewIntent -> " + targetIntent.getComponent());
+        }
+    }
+
+    private static void attachTargetClassLoader(Intent intent) {
+        if (intent == null) return;
+        ClassLoader targetCl = TargetAppLoader.getTargetClassLoader();
+        if (targetCl != null) {
+            intent.setExtrasClassLoader(targetCl);
+        }
     }
 
     private ActivityInfo resolveFreshActivityInfo(Intent stubIntent, ActivityInfo fallbackInfo, Intent targetIntent) {

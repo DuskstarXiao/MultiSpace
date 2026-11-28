@@ -80,6 +80,7 @@ public final class ActivityTaskManagerProxy {
                     args[i] = pm.wrapActivityIntent(intent, ai);
                     return;
                 }
+                ActivityManagerProxy.Handler.sanitizeExternalUriGrantFlags(intent, core);
             } else if (args[i] instanceof Intent[]) {
                 Intent[] intents = (Intent[]) args[i];
                 for (int j = 0; j < intents.length; j++) {
@@ -87,6 +88,8 @@ public final class ActivityTaskManagerProxy {
                         ActivityInfo ai = ActivityManagerProxy.Handler.resolveTargetActivity(intents[j], parser, targetPkg);
                         if (ai != null) {
                             intents[j] = pm.wrapActivityIntent(intents[j], ai);
+                        } else {
+                            ActivityManagerProxy.Handler.sanitizeExternalUriGrantFlags(intents[j], core);
                         }
                     }
                 }

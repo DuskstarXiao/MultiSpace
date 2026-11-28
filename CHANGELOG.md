@@ -2,6 +2,25 @@
 
 All notable changes to **MultiSpace** are documented here.
 
+## [0.8.0-alpha] - 2026-11-28
+
+### Added & Hardened — Systematic Proactive Virtualization Engine Audit (Android 7–17 & OEM ROMs)
+- **Dynamic `IServiceManager` Universal Java AIDL Interceptor (`SystemServicesSanitizerProxy`)**:
+  - Hooks `ServiceManager.sServiceManager` (`getService`, `checkService`, and Android 15/16 `getService2`/`checkService2` `ServiceWithMetadata`) to automatically discover and sanitize **any** Java AIDL system service (`<descriptor>$Stub` present) on first access — covering future Android 15/16/17 services and OEM-specific HyperOS/ColorOS/OriginOS/OneUI/HarmonyOS Java services automatically while leaving specialized proxies and low-level native C++ Binders completely untouched.
+  - Expanded pre-hooked system service coverage to 110+ services, wrapped pre-cached `AudioManager.sService`, `ActivityThread.sPermissionManager`, and `WifiManager.mService`, and sanitized `WifiInfo` exposed via Android 12+ `ConnectivityManager` `NetworkCapabilities.getTransportInfo()`.
+- **Complete Multi-Process, Service, `onNewIntent`, `PendingIntent`, Broadcast & URI Grant Virtualization**:
+  - Fixed multi-process identity collision (`TargetAppLoader`, `ActivityManagerProxy`): `:p0` maps to `targetPkg` (main process) while `:p1..:p9` map to `<targetPkg>:pN` with matching process-scoped `ContentProvider` eager installation so child processes do not race with main-process init/SQLite locks.
+  - Hardened `StubService` & `ActivityManagerProxy`: dedicated `ContextImpl` per virtual `Service`, target `ClassLoader` propagation on `Intent` extras (`Parcelable` safe), `stopService` virtual dispatch, `setServiceForeground` `ComponentName` + Android 14+ `foregroundServiceType` sanitization, and `foregroundServiceType="dataSync|mediaPlayback|location|specialUse"` declared on `StubService$P0..P9`.
+  - Unwrapped `NewIntentItem` (`ReferrerIntent` / `Intent`) in `HCallbackHook` and `InstrumentationHook.callActivityOnNewIntent`, plus attached target `ClassLoader` to `Activity` intents and `savedInstanceState` bundles to eliminate `BadParcelableException`.
+  - Rewrote target Activity/Service/Broadcast `Intent[]` arrays inside `getIntentSender*` (`PendingIntent`), stripped target-private broadcast permissions (`registerReceiver*` / `broadcastIntent*`), locally dispatched explicit target static `<receiver>`s, and stripped cross-UID URI grant flags when starting external activities with target-owned `content://` URIs.
+  - Completed `StubProvider` (`getOrInstallProviderByAuthority`, `openFile`, `openAssetFile`, `openTypedAssetFile`, `bulkInsert`, `applyBatch`) and `PackageManagerProxy` (`sPermissionManager`, `getComponentEnabledSetting`, `getApplicationEnabledSetting`, `checkSignatures`, `queryContentProviders`, `queryIntentContentProviders`).
+- **Live Hardware-to-Virtual Location Hot-Switch (`LocationManagerProxy`, `VirtualCore`)**:
+  - Tracks `LocationListener`s registered while virtual location was off so enabling virtual coordinates on an already-running clone immediately detaches hardware updates and begins virtual 1Hz delivery without restarting.
+- **Full 48-Syscall POSIX Native & Java IO Redirection (`io_redirect.cpp`, `elf_got_hook.cpp`, `LibcoreOsHook`, `VirtualEnvStore`)**:
+  - Added `chmod`/`fchmodat`, `chown`/`lchown`/`fchownat`, `truncate`/`truncate64`, `statfs`/`statfs64`, `statvfs`/`statvfs64`, `symlink`/`symlinkat`, `link`/`linkat`, `creat`/`creat64`, `freopen`/`freopen64`, expanded `LibcoreOsHook` NIO/POSIX methods, and redirected `/Android/obb/<target>` & `/Android/media/<target>`.
+- **Proactive Compatibility & Unit Test Suite (`ContainerEngineUnitTest`, `target-test-app`)**:
+  - Added JVM unit tests for `container-engine` (`ContainerEngineUnitTest`) and expanded `target-test-app` with an automatic 10-point Android 12–16 virtualization compatibility self-check scorecard (`S1..S10`).
+
 ## [0.7.7-alpha] - 2026-11-28
 
 ### Fixed — `IAppWidgetService` & Broad System Service Cross-UID Hardening

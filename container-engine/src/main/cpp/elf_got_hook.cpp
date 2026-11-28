@@ -89,6 +89,16 @@ using ReadlinkFn  = ssize_t (*)(const char*, char*, size_t);
 using ReadlinkatFn= ssize_t (*)(int, const char*, char*, size_t);
 using OpendirFn   = DIR* (*)(const char*);
 using ExecveFn    = int (*)(const char*, char* const[], char* const[]);
+using ChmodFn     = int (*)(const char*, mode_t);
+using FchmodatFn  = int (*)(int, const char*, mode_t, int);
+using ChownFn     = int (*)(const char*, uid_t, gid_t);
+using FchownatFn  = int (*)(int, const char*, uid_t, gid_t, int);
+using TruncateFn  = int (*)(const char*, off_t);
+using Truncate64Fn= int (*)(const char*, int64_t);
+using StatfsFn    = int (*)(const char*, void*);
+using SymlinkatFn = int (*)(const char*, int, const char*);
+using LinkatFn    = int (*)(int, const char*, int, const char*, int);
+using FreopenFn   = FILE* (*)(const char*, const char*, FILE*);
 using PropGetFn   = int (*)(const char*, char*);
 using PropCbFn    = void (*)(void*, const char*, const char*, uint32_t);
 using PropReadCbFn= void (*)(const prop_info*, PropCbFn, void*);
@@ -366,6 +376,143 @@ int got_execve(const char* filename, char* const argv[], char* const envp[]) {
     return fn ? fn(actual, argv, envp) : execve(actual, argv, envp);
 }
 
+int got_chmod(const char* pathname, mode_t mode) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<ChmodFn>(getOrigSym("chmod"));
+    return fn ? fn(actual, mode) : chmod(actual, mode);
+}
+
+int got_fchmodat(int dirfd, const char* pathname, mode_t mode, int flags) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<FchmodatFn>(getOrigSym("fchmodat"));
+    return fn ? fn(dirfd, actual, mode, flags) : fchmodat(dirfd, actual, mode, flags);
+}
+
+int got_chown(const char* pathname, uid_t owner, gid_t group) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<ChownFn>(getOrigSym("chown"));
+    return fn ? fn(actual, owner, group) : chown(actual, owner, group);
+}
+
+int got_lchown(const char* pathname, uid_t owner, gid_t group) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<ChownFn>(getOrigSym("lchown"));
+    return fn ? fn(actual, owner, group) : lchown(actual, owner, group);
+}
+
+int got_fchownat(int dirfd, const char* pathname, uid_t owner, gid_t group, int flags) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<FchownatFn>(getOrigSym("fchownat"));
+    return fn ? fn(dirfd, actual, owner, group, flags) : fchownat(dirfd, actual, owner, group, flags);
+}
+
+int got_truncate(const char* pathname, off_t length) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<TruncateFn>(getOrigSym("truncate"));
+    return fn ? fn(actual, length) : truncate(actual, length);
+}
+
+int got_truncate64(const char* pathname, int64_t length) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<Truncate64Fn>(getOrigSym("truncate64"));
+    return fn ? fn(actual, length) : truncate(actual, static_cast<off_t>(length));
+}
+
+int got_statfs(const char* pathname, void* buf) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<StatfsFn>(getOrigSym("statfs"));
+    return fn ? fn(actual, buf) : -1;
+}
+
+int got_statfs64(const char* pathname, void* buf) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<StatfsFn>(getOrigSym("statfs64"));
+    return fn ? fn(actual, buf) : -1;
+}
+
+int got_statvfs(const char* pathname, void* buf) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<StatfsFn>(getOrigSym("statvfs"));
+    return fn ? fn(actual, buf) : -1;
+}
+
+int got_statvfs64(const char* pathname, void* buf) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<StatfsFn>(getOrigSym("statvfs64"));
+    return fn ? fn(actual, buf) : -1;
+}
+
+int got_symlink(const char* target, const char* linkpath) {
+    std::string mTarget, mLink;
+    const char* aTarget = PathMapper::instance().redirect(target, mTarget);
+    const char* aLink = PathMapper::instance().redirect(linkpath, mLink);
+    auto fn = reinterpret_cast<RenameFn>(getOrigSym("symlink"));
+    return fn ? fn(aTarget, aLink) : symlink(aTarget, aLink);
+}
+
+int got_symlinkat(const char* target, int newdirfd, const char* linkpath) {
+    std::string mTarget, mLink;
+    const char* aTarget = PathMapper::instance().redirect(target, mTarget);
+    const char* aLink = PathMapper::instance().redirect(linkpath, mLink);
+    auto fn = reinterpret_cast<SymlinkatFn>(getOrigSym("symlinkat"));
+    return fn ? fn(aTarget, newdirfd, aLink) : symlinkat(aTarget, newdirfd, aLink);
+}
+
+int got_link(const char* oldpath, const char* newpath) {
+    std::string mOld, mNew;
+    const char* aOld = PathMapper::instance().redirect(oldpath, mOld);
+    const char* aNew = PathMapper::instance().redirect(newpath, mNew);
+    auto fn = reinterpret_cast<RenameFn>(getOrigSym("link"));
+    return fn ? fn(aOld, aNew) : link(aOld, aNew);
+}
+
+int got_linkat(int olddirfd, const char* oldpath, int newdirfd, const char* newpath, int flags) {
+    std::string mOld, mNew;
+    const char* aOld = PathMapper::instance().redirect(oldpath, mOld);
+    const char* aNew = PathMapper::instance().redirect(newpath, mNew);
+    auto fn = reinterpret_cast<LinkatFn>(getOrigSym("linkat"));
+    return fn ? fn(olddirfd, aOld, newdirfd, aNew, flags) : linkat(olddirfd, aOld, newdirfd, aNew, flags);
+}
+
+int got_creat(const char* pathname, mode_t mode) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<ChmodFn>(getOrigSym("creat"));
+    return fn ? fn(actual, mode) : creat(actual, mode);
+}
+
+int got_creat64(const char* pathname, mode_t mode) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<ChmodFn>(getOrigSym("creat64"));
+    return fn ? fn(actual, mode) : creat(actual, mode);
+}
+
+FILE* got_freopen(const char* pathname, const char* mode, FILE* stream) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<FreopenFn>(getOrigSym("freopen"));
+    return fn ? fn(actual, mode, stream) : freopen(actual, mode, stream);
+}
+
+FILE* got_freopen64(const char* pathname, const char* mode, FILE* stream) {
+    std::string mapped;
+    const char* actual = PathMapper::instance().redirect(pathname, mapped);
+    auto fn = reinterpret_cast<FreopenFn>(getOrigSym("freopen64"));
+    return fn ? fn(actual, mode, stream) : freopen(actual, mode, stream);
+}
+
 int got_system_property_get(const char* name, char* value) {
     std::string fake;
     if (name != nullptr && value != nullptr && PropertyMapper::instance().lookup(name, fake)) {
@@ -415,12 +562,20 @@ const std::unordered_map<std::string, void*>& hookTable() {
         {"__openat_2", reinterpret_cast<void*>(got_openat_2)},
         {"fopen", reinterpret_cast<void*>(got_fopen)},
         {"fopen64", reinterpret_cast<void*>(got_fopen64)},
+        {"freopen", reinterpret_cast<void*>(got_freopen)},
+        {"freopen64", reinterpret_cast<void*>(got_freopen64)},
+        {"creat", reinterpret_cast<void*>(got_creat)},
+        {"creat64", reinterpret_cast<void*>(got_creat64)},
         {"stat", reinterpret_cast<void*>(got_stat)},
         {"lstat", reinterpret_cast<void*>(got_lstat)},
         {"fstatat", reinterpret_cast<void*>(got_fstatat)},
         {"stat64", reinterpret_cast<void*>(got_stat64)},
         {"lstat64", reinterpret_cast<void*>(got_lstat64)},
         {"fstatat64", reinterpret_cast<void*>(got_fstatat64)},
+        {"statfs", reinterpret_cast<void*>(got_statfs)},
+        {"statfs64", reinterpret_cast<void*>(got_statfs64)},
+        {"statvfs", reinterpret_cast<void*>(got_statvfs)},
+        {"statvfs64", reinterpret_cast<void*>(got_statvfs64)},
         {"realpath", reinterpret_cast<void*>(got_realpath)},
         {"access", reinterpret_cast<void*>(got_access)},
         {"faccessat", reinterpret_cast<void*>(got_faccessat)},
@@ -433,6 +588,17 @@ const std::unordered_map<std::string, void*>& hookTable() {
         {"renameat", reinterpret_cast<void*>(got_renameat)},
         {"readlink", reinterpret_cast<void*>(got_readlink)},
         {"readlinkat", reinterpret_cast<void*>(got_readlinkat)},
+        {"symlink", reinterpret_cast<void*>(got_symlink)},
+        {"symlinkat", reinterpret_cast<void*>(got_symlinkat)},
+        {"link", reinterpret_cast<void*>(got_link)},
+        {"linkat", reinterpret_cast<void*>(got_linkat)},
+        {"chmod", reinterpret_cast<void*>(got_chmod)},
+        {"fchmodat", reinterpret_cast<void*>(got_fchmodat)},
+        {"chown", reinterpret_cast<void*>(got_chown)},
+        {"lchown", reinterpret_cast<void*>(got_lchown)},
+        {"fchownat", reinterpret_cast<void*>(got_fchownat)},
+        {"truncate", reinterpret_cast<void*>(got_truncate)},
+        {"truncate64", reinterpret_cast<void*>(got_truncate64)},
         {"chdir", reinterpret_cast<void*>(got_chdir)},
         {"opendir", reinterpret_cast<void*>(got_opendir)},
         {"execve", reinterpret_cast<void*>(got_execve)},

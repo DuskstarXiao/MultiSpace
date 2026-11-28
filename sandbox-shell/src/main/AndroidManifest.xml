@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -30,10 +31,12 @@
     <application
         android:name="com.multispace.shell.ShellApplication"
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="MultiSpace Clone"
         android:largeHeap="true"
+        android:preserveLegacyExternalStorage="true"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
@@ -102,17 +105,17 @@
         <activity android:name="com.multispace.engine.stub.StubDialogActivity$P8" android:exported="false" android:process=":p8" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
         <activity android:name="com.multispace.engine.stub.StubDialogActivity$P9" android:exported="false" android:process=":p9" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection" />
 
-        <!-- Static Stub Service Pool (:p0 .. :p9) -->
-        <service android:name="com.multispace.engine.stub.StubService$P0" android:exported="false" android:process=":p0" />
-        <service android:name="com.multispace.engine.stub.StubService$P1" android:exported="false" android:process=":p1" />
-        <service android:name="com.multispace.engine.stub.StubService$P2" android:exported="false" android:process=":p2" />
-        <service android:name="com.multispace.engine.stub.StubService$P3" android:exported="false" android:process=":p3" />
-        <service android:name="com.multispace.engine.stub.StubService$P4" android:exported="false" android:process=":p4" />
-        <service android:name="com.multispace.engine.stub.StubService$P5" android:exported="false" android:process=":p5" />
-        <service android:name="com.multispace.engine.stub.StubService$P6" android:exported="false" android:process=":p6" />
-        <service android:name="com.multispace.engine.stub.StubService$P7" android:exported="false" android:process=":p7" />
-        <service android:name="com.multispace.engine.stub.StubService$P8" android:exported="false" android:process=":p8" />
-        <service android:name="com.multispace.engine.stub.StubService$P9" android:exported="false" android:process=":p9" />
+        <!-- Static Stub Service Pool (:p0 .. :p9) with Android 14+ foregroundServiceType support -->
+        <service android:name="com.multispace.engine.stub.StubService$P0" android:exported="false" android:process=":p0" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P1" android:exported="false" android:process=":p1" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P2" android:exported="false" android:process=":p2" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P3" android:exported="false" android:process=":p3" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P4" android:exported="false" android:process=":p4" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P5" android:exported="false" android:process=":p5" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P6" android:exported="false" android:process=":p6" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P7" android:exported="false" android:process=":p7" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P8" android:exported="false" android:process=":p8" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
+        <service android:name="com.multispace.engine.stub.StubService$P9" android:exported="false" android:process=":p9" android:foregroundServiceType="dataSync|mediaPlayback|location|specialUse" />
 
         <service
             android:name="com.multispace.engine.stub.StubJobService"

@@ -1,10 +1,14 @@
 package com.multispace.engine.stub
 
 import android.content.ContentProvider
+import android.content.ContentProviderOperation
+import android.content.ContentProviderResult
 import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import com.multispace.engine.hook.TargetAppLoader
 
 /**
@@ -19,7 +23,7 @@ open class StubProvider : ContentProvider() {
         val segments = uri.pathSegments
         if (segments.isEmpty()) return null
         val targetAuth = segments[0]
-        val targetProvider = TargetAppLoader.getProvider(targetAuth) ?: return null
+        val targetProvider = TargetAppLoader.getOrInstallProviderByAuthority(targetAuth) ?: return null
         val restPath = segments.drop(1).joinToString("/")
         val targetUri = Uri.Builder()
             .scheme("content")
@@ -51,6 +55,11 @@ open class StubProvider : ContentProvider() {
         return provider.insert(targetUri, values)
     }
 
+    override fun bulkInsert(uri: Uri, values: Array<out ContentValues>): Int {
+        val (provider, targetUri) = dispatch(uri) ?: return 0
+        return provider.bulkInsert(targetUri, values)
+    }
+
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
         val (provider, targetUri) = dispatch(uri) ?: return 0
         return provider.delete(targetUri, selection, selectionArgs)
@@ -66,9 +75,30 @@ open class StubProvider : ContentProvider() {
         return provider.update(targetUri, values, selection, selectionArgs)
     }
 
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+        val (provider, targetUri) = dispatch(uri) ?: return null
+        return provider.openFile(targetUri, mode)
+    }
+
+    override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
+        val (provider, targetUri) = dispatch(uri) ?: return null
+        return provider.openAssetFile(targetUri, mode)
+    }
+
+    override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor? {
+        val (provider, targetUri) = dispatch(uri) ?: return null
+        return provider.openTypedAssetFile(targetUri, mimeTypeFilter, opts)
+    }
+
+    override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> {
+        if (operations.isEmpty()) return emptyArray()
+        val first = dispatch(operations[0].uri) ?: return emptyArray()
+        return first.first.applyBatch(operations)
+    }
+
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val targetAuth = extras?.getString("ms.provider.authority")
-        val targetProvider = TargetAppLoader.getProvider(targetAuth) ?: return null
+        val targetProvider = TargetAppLoader.getOrInstallProviderByAuthority(targetAuth) ?: return null
         return targetProvider.call(method, arg, extras)
     }
 
