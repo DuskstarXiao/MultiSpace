@@ -22,7 +22,7 @@ jobs:
           distribution: "temurin"
 
       - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install NDK 26.1.10909125 and CMake 3.22.1
         run: |
